@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{ 'New account' if new else 'Sign in' }} · Complaint Warrior</title>
+  <style>
+    body { font: 1rem/1.5 system-ui, sans-serif; max-width: 28rem; margin: 8vh auto; padding: 1.5rem; color: #172635; }
+    label, input { display: block; } label { margin-top: 1rem; font-weight: 600; }
+    input { box-sizing: border-box; padding: .65rem; width: 100%; font: inherit; }
+    button { margin: 1.4rem 0 .4rem; padding: .65rem 1.2rem; font: inherit; cursor: pointer; }
+    a { color: #135985; } [role=alert] { color: #a02221; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>{{ 'New account' if new else 'Sign in to Complaint Warrior' }}</h1>
+    <p>Complaint Warrior sends your case email through Seznam. Read messages and replies inside your case.</p>
+    {% if error %}<p role="alert">{{ error }}</p>{% endif %}
+    <form method="post">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <label for="username">Username</label>
+      <input id="username" name="username" value="{{ username }}" autocomplete="username" required
+             pattern="[a-zA-Z0-9][a-zA-Z0-9_.\-]{2,39}" maxlength="40" aria-describedby="username-help">
+      <small id="username-help">Use 3–40 letters, numbers, periods, underscores or hyphens.</small>
+      <label for="password">Password</label>
+      <input id="password" type="password" name="password" required maxlength="128"
+             autocomplete="{{ 'new-password' if new else 'current-password' }}" {% if new %}minlength="12"{% endif %}>
+      {% if new %}<small>Use at least 12 characters.</small>{% endif %}
+      <button type="submit">{{ 'Create account' if new else 'Sign in' }}</button>
+    </form>
+    <p><a href="{{ url_for('local_account', mode='login' if new else 'new') }}">{{ 'Already registered? Sign in' if new else 'Create a new account' }}</a></p>
+    <a href="/complaint_warrior/">Back to Complaint Warrior</a>
+  </main>
+</body>
+</html>

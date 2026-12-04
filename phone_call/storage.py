@@ -49,8 +49,10 @@ class ComplaintStore:
         con = self._connect()
         con.execute(
             """
-            INSERT OR REPLACE INTO complaints(user_email, complaint_id, complaint_json, updated_at)
+            INSERT INTO complaints(user_email, complaint_id, complaint_json, updated_at)
             VALUES(?,?,?,?)
+            ON CONFLICT(user_email, complaint_id) DO UPDATE SET
+                complaint_json=excluded.complaint_json, updated_at=excluded.updated_at
             """,
             (user_email, complaint_id, json.dumps(complaint_json, ensure_ascii=False), time.time()),
         )
@@ -59,6 +61,7 @@ class ComplaintStore:
 
     def delete(self, user_email: str, complaint_id: str) -> None:
         con = self._connect()
+        con.execute("PRAGMA foreign_keys=ON")
         con.execute(
             "DELETE FROM complaints WHERE user_email=? AND complaint_id=?",
             (user_email, complaint_id),

@@ -1,5 +1,6 @@
 from functools import wraps
-from cw_auth import COOKIE_NAME, TOKEN_DB, session_email, revoke_session
+from cw_auth import COOKIE_NAME, TOKEN_DB, is_local_account, session_email, revoke_session
+import imaplib
 
 # cw_app_phone_refactored.py
 # -*- coding: utf-8 -*-
@@ -111,10 +112,10 @@ ASSISTANT_NAVIGATION = {
         "description": "Shows recent workflow and processing diagnostics.",
     },
     "gmail": {
-        "label": "Gmail connection",
+        "label": "Email account",
         "kind": "section",
         "anchor": "cw-gmail",
-        "description": "Connects Gmail and selects the connected Gmail identity.",
+        "description": "Shows the signed-in account and its mail provider.",
     },
     "execution_mode": {
         "label": "Execution mode",
@@ -349,10 +350,12 @@ def _render_case_assistant() -> None:
             history.append({"role": "user", "content": question.strip()})
             try:
                 with st.spinner("Reviewing the active user's cases and interface controls..."):
+                    controls = [c for c in ASSISTANT_CONTROL_GUIDE if not manager.uses_seznam or
+                                c["target"] not in {"chargeback", "regulatory", "small_claims"}]
                     result = manager.ask_case_assistant(
                         question.strip(),
-                        control_guide=ASSISTANT_CONTROL_GUIDE,
-                        allowed_navigation_targets=list(ASSISTANT_NAVIGATION.keys()),
+                        control_guide=controls,
+                        allowed_navigation_targets=[c["target"] for c in controls],
                         selected_complaint_id=st.session_state.get("selected_complaint_id"),
                         conversation_history=[
                             {"role": item.get("role", ""), "content": item.get("content", "")}
@@ -518,12 +521,13 @@ def _ensure_manager(email):
         st.session_state.tp = TextProcessing()
     if "manager" not in st.session_state or st.session_state.manager is None:
         manager = ComplaintWarriorManager(
-            st.session_state.tp, log_cb=_log, gmail_user_key=email, token_db_path=TOKEN_DB
+            st.session_state.tp, log_cb=_log, gmail_user_key=email, token_db_path=TOKEN_DB,
+            mail_provider="seznam" if is_local_account(email) else "gmail",
         )
         manager.set_user(email)
         st.session_state.manager = manager
     st.session_state.app_user_email = email
-    st.session_state.gmail_user_key = email
+    st.session_state.gmail_user_key = st.session_state.manager.gmail_user_key
     if "selected_complaint_id" not in st.session_state:
         st.session_state.selected_complaint_id = None
     if "selected_thread_id" not in st.session_state:
@@ -894,10 +898,13 @@ def _require_login():
     if not email:
         st.session_state.clear()
         st.title(APP_TITLE)
-        st.info("Sign in with Google to access your complaints and connect Gmail.")
+        st.write("Use Gmail with your existing Google account, or create a Complaint Warrior account "
+                 "to send and read case email here through Seznam.")
         base = os.environ.get("PUBLIC_BASE", "").rstrip("/")
         if base:
             st.link_button("Sign in with Google", f"{base}/auth/start")
+            st.link_button("New account", f"{base}/auth/account/new")
+            st.link_button("Sign in to Complaint Warrior", f"{base}/auth/account/login")
         else:
             st.error("PUBLIC_BASE must be configured.")
         st.stop()
@@ -914,10 +921,44 @@ def _authenticated_callback(callback):
         # Streamlit callbacks execute BEFORE main() on a rerun.
         email = _require_login()
         manager = st.session_state.get("manager")
-        if manager is None or manager.user_email != email or manager.gmail_user_key != email:
+        if manager is None or manager.user_email != email or manager.uses_seznam != is_local_account(email):
+            st.stop()
+        if not manager.uses_seznam and manager.gmail_user_key != email:
             st.stop()
         return callback(*args, **kwargs)
     return guarded
+
+
+@st.fragment(run_every=60)
+def _case_correspondence(manager, cid, tid):
+    # Fragments can rerun without main. Re-check the revocable session first.
+    if _require_login() != manager.user_email:
+        st.stop()
+    mail = manager.case_mailbox(cid, tid)
+    st.subheader("Case correspondence")
+    st.button("Check for replies", key=f"check_replies_{tid}")
+    try:
+        mail.sync()
+    except (OSError, imaplib.IMAP4.error, RuntimeError, ValueError):
+        st.warning("Could not check Seznam for new replies. Previously saved messages are shown below.")
+    messages = mail.history()
+    if not messages:
+        st.caption("Sent messages and company replies will appear here.")
+    for entry in reversed(messages):
+        labels = {"sent": "Sent", "received": "Received", "sending": "Delivery pending confirmation",
+                  "unconfirmed": "Delivery unconfirmed"}
+        msg = entry.email
+        with st.expander(labels[entry.status]):
+            st.text(f"Date: {msg.get('Date', '')}\nFrom: {msg.get('From', '')}\n"
+                    f"To: {msg.get('To', '')}\nSubject: {msg.get('Subject', '')}")
+            st.text(entry.text)
+            for idx, part in enumerate(msg.iter_attachments()):
+                payload = part.get_payload(decode=True)
+                filename = Path((part.get_filename() or "attachment").replace("\\", "/")).name
+                st.text(filename)
+                st.download_button("Download attachment", data=payload if payload is not None else part.as_bytes(),
+                                   file_name=filename, mime="application/octet-stream",
+                                   key=f"mail_{tid}_{entry.key}_{idx}")
 
 
 def main():
@@ -935,7 +976,7 @@ def main():
         st.title(APP_TITLE)
         st.caption("Logical sequence: initial demand → negotiation → resolution check → resolved/escalated. Email and phone activity are shown together.")
 
-    # Sidebar: unchanged Gmail auth entry point
+    managed_mail = st.session_state.manager.uses_seznam
     PUBLIC_BASE = os.environ.get("PUBLIC_BASE", "").rstrip("/")
     AUTH_GUIDE_URL = os.environ.get(
         "CW_AUTH_GUIDE_URL",
@@ -943,23 +984,28 @@ def main():
     )
     with st.sidebar:
         _section_anchor("gmail")
-        st.header("Gmail")
+        st.header("Complaint Warrior mail" if managed_mail else "Gmail")
         st.info(outbound_email_mode_label())
-        st.caption(outbound_email_mode_label())
-        if PUBLIC_BASE:
+        if managed_mail:
+            st.caption("Case messages and replies appear here. Mail provider: Seznam.")
+            if not os.environ.get("CW_SEZNAM_MAILBOX") or not os.environ.get("CW_SEZNAM_PASSWORD"):
+                st.warning("Seznam delivery has not been configured on this server yet.")
+        elif PUBLIC_BASE:
             st.markdown(f"[Connect Gmail]({PUBLIC_BASE}/auth/start)")
             st.caption("First time setup")
             st.markdown(f"📄 [Gmail Authentication Instructions (PDF)]({AUTH_GUIDE_URL})")
+            st.link_button("New account", f"{PUBLIC_BASE}/auth/account/new",
+                           help="Create a separate Complaint Warrior account with an in-app inbox.")
         else:
             st.warning("PUBLIC_BASE is not set (e.g. your ngrok URL). Set it so the Connect button can work.")
 
-        st.success(f"Signed in as {email}")
+        st.success(f"Signed in as {email[3:] if managed_mail else email}")
         if st.button("Sign out"):
             revoke_session(st.context.cookies.get(COOKIE_NAME), TOKEN_DB)
             st.session_state.clear()
             st.rerun()
         escalation_url = os.environ.get("CW_ESCALATION_URL", "").strip()
-        if escalation_url:
+        if escalation_url and not managed_mail:
             st.link_button("Open escalation desk", escalation_url)
         st.divider()
         st.header("Execution mode")
@@ -1019,11 +1065,13 @@ def main():
     with left:
         _section_anchor("initial_demand")
         st.subheader("1) Initial demand")
-        st.markdown("### Quick Actions")
-        st.markdown(f"- [Charge Back Initiator]({os.environ.get('CW_CHARGE_BACK_APP_URL', '/charge_back_initiator/')})")
-        st.markdown(f"- [CW Regulatory]({os.environ.get('CW_REGULATORY_APP_URL', '/cw_regulatory/')})")
-        st.markdown(f"- [Small Claim Court Warrior]({os.environ.get('CW_SMALL_CLAIMS_APP_URL', '/small_claim_court_warrior/')})")
         social_url = os.environ.get("CW_SOCIAL_SHARE_URL", "")
+        if not managed_mail or social_url:
+            st.markdown("### Quick Actions")
+        if not managed_mail:
+            st.markdown(f"- [Charge Back Initiator]({os.environ.get('CW_CHARGE_BACK_APP_URL', '/charge_back_initiator/')})")
+            st.markdown(f"- [CW Regulatory]({os.environ.get('CW_REGULATORY_APP_URL', '/cw_regulatory/')})")
+            st.markdown(f"- [Small Claim Court Warrior]({os.environ.get('CW_SMALL_CLAIMS_APP_URL', '/small_claim_court_warrior/')})")
         if social_url:
             st.markdown(f"- [Social Network Poster]({social_url})")
 
@@ -1222,6 +1270,8 @@ def main():
                         f"(`{delete_candidate}`)? This cannot be undone."
                     )
                     st.caption(
+                        "This also deletes the case’s saved correspondence and email attachments from Complaint Warrior. "
+                        "Uploaded evidence files stay on disk." if managed_mail else
                         "The complaint, stored phone-call results, and associated small-claims "
                         "packet/e-filing records will be deleted. Gmail messages and local "
                         "evidence/upload files will be retained."
@@ -1396,6 +1446,8 @@ def main():
         st.session_state.selected_thread_id = tid
         ts = cs.threads[tid]
         st.caption(f"Thread label: {ts.label} | Stage: {ts.stage} | Status: {ts.status}")
+        if managed_mail:
+            _case_correspondence(st.session_state.manager, cid, tid)
 
         pause_reason = st.session_state.manager.pause_reason(cs)
         actions_paused = bool(pause_reason)
