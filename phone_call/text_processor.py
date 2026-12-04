@@ -11,13 +11,9 @@ config_path='config.ini'
 config = RawConfigParser()
 config.read(config_path)
 
-# Facebook credentials
-email = config.get('Facebook', 'email')
-password = config.get('Facebook', 'password')
-
-# API keys
-gemini_api_key = config.get('Gemini', 'api_key')
-os.environ["OPENAI_API_KEY"] = config.get('OpenAI', 'api_key')
+# Basic case mail and local account sign-in work without an LLM configuration.
+if not os.environ.get("OPENAI_API_KEY") and config.has_option("OpenAI", "api_key"):
+    os.environ["OPENAI_API_KEY"] = config.get("OpenAI", "api_key")
 
 
 @dataclass

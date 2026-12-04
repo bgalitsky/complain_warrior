@@ -6,6 +6,8 @@ import re
 import json
 import time
 import base64
+import hashlib
+import secrets
 import sqlite3
 import inspect
 import ipaddress
@@ -36,6 +38,8 @@ from reportlab.lib.pagesizes import letter
 from reportlab.pdfgen import canvas as rl_canvas
 
 from storage import ComplaintStore, CallResultStore
+from cw_auth import is_local_account
+from seznam_mail import CaseMailbox, managed_case_db, new_thread_id
 from gmail_token_store import GmailTokenStore
 from text_processor import TextProcessing, AgentDecision, SatisfactionDecision, ResolutionStrategy
 
@@ -629,22 +633,28 @@ class ComplaintState:
 
 
 class ComplaintWarriorManager:
-    def __init__(self, text_processor: TextProcessing, log_cb: Optional[Callable[[str], None]] = None, gmail_user_key: str = "default", token_db_path: str = "cw_gmail_tokens.sqlite", complaint_db_path: Optional[str] = None):
+    def __init__(self, text_processor: TextProcessing, log_cb: Optional[Callable[[str], None]] = None, gmail_user_key: str = "default", token_db_path: str = "cw_gmail_tokens.sqlite", complaint_db_path: Optional[str] = None, *, mail_provider: str = "gmail"):
         self.tp = text_processor
         self.log_cb = log_cb or (lambda s: None)
         self.token_db_path = token_db_path
-        self.gmail_user_key = gmail_user_key
+        if mail_provider not in {"gmail", "seznam"}:
+            raise ValueError("Unknown mail provider.")
+        self.uses_seznam = mail_provider == "seznam"
+        self.gmail_user_key = None if self.uses_seznam else gmail_user_key
         self.service = None #build_gmail_service(token_db_path=self.token_db_path, token_key=self.gmail_user_key)
         self.processed_label_id = None # ensure_label(self.service, LABEL_PROCESSED)
 
         self.user_email: Optional[str] = None
-        self.complaint_db_path = complaint_db_path or os.environ.get("CW_DB_PATH", "cw_store.sqlite")
+        self.complaint_db_path = complaint_db_path or (
+            managed_case_db() if self.uses_seznam else os.environ.get("CW_DB_PATH", "cw_store.sqlite"))
         self.companies_db_path = COMPANIES_DB_PATH
         self.store = ComplaintStore(db_path=self.complaint_db_path)
         self.call_store = CallResultStore(db_path=self.complaint_db_path)
         self.complaints: Dict[str, ComplaintState] = {}
 
     def _ensure_gmail(self):
+        if self.uses_seznam:
+            raise RuntimeError("This account uses Complaint Warrior case mail.")
         if self.service is None:
             self.service = build_gmail_service(
                 token_db_path=self.token_db_path,
@@ -660,12 +670,16 @@ class ComplaintWarriorManager:
         user_email = (user_email or "").strip().lower()
         if not user_email:
             raise ValueError("user_email is required")
+        if self.uses_seznam != is_local_account(user_email):
+            raise ValueError("The account does not belong to this mail provider.")
         self.user_email = user_email
         raw = self.store.load_all(user_email)
         self.complaints = {cid: ComplaintState.from_json(js) for cid, js in raw.items()}
         self._log(f"[manager] active app user={user_email}, complaints_loaded={len(self.complaints)}")
 
     def set_gmail_user(self, gmail_user_key: str):
+        if self.uses_seznam:
+            raise RuntimeError("This account uses Complaint Warrior case mail.")
         gmail_user_key = (gmail_user_key or "").strip()
         if not gmail_user_key:
             raise ValueError("gmail_user_key is required")
@@ -678,6 +692,13 @@ class ComplaintWarriorManager:
         if not self.user_email:
             raise RuntimeError("No active app user. Set user email first.")
         return self.user_email
+
+    def case_mailbox(self, complaint_id, thread_id):
+        owner = self._require_user()
+        cs = self.complaints[complaint_id]
+        if not self.uses_seznam or cs.user_email != owner or thread_id not in cs.threads:
+            raise PermissionError("This correspondence is unavailable for this account.")
+        return CaseMailbox(self.complaint_db_path, owner, complaint_id, thread_id)
 
     def _save(self, cs: ComplaintState):
         self.store.upsert(self._require_user(), cs.complaint_id, cs.to_json())
@@ -1887,6 +1908,8 @@ class ComplaintWarriorManager:
 
         related_records_deleted: Dict[str, int] = {}
         with sqlite3.connect(self.complaint_db_path) as con:
+            if self.uses_seznam:
+                con.execute("PRAGMA foreign_keys=ON")
             con.execute("BEGIN IMMEDIATE")
             cursor = con.execute(
                 "DELETE FROM complaints WHERE user_email=? AND complaint_id=?",
@@ -1949,6 +1972,9 @@ class ComplaintWarriorManager:
     def add_complaint(self, subject: str, complaint_raw: str, user_email: str, user_name: str, auto_send_policy: str = DEFAULT_AUTO_SEND_POLICY, company_name: str = "", company_email: str = "", company_phone: str = "", company_website: str = "") -> ComplaintState:
         self._require_user()
         cid = f"CMP-{datetime.now().strftime('%Y%m%d-%H%M%S')}"
+        if self.uses_seznam:
+            user_email = self._require_user()
+            cid += "-" + secrets.token_hex(4)
         prof = self.tp.rewrite_complaint_professional(complaint_raw, log_cb=self.log_cb)
         strat = self.tp.extract_resolution_strategy(prof, log_cb=self.log_cb)
 
@@ -1973,7 +1999,7 @@ class ComplaintWarriorManager:
         if resolved_website and "website" not in field_sources:
             field_sources["website"] = "email_domain"
 
-        local_tid = f"LOCAL-company_support-{int(time.time()*1000)}"
+        local_tid = new_thread_id() if self.uses_seznam else f"LOCAL-company_support-{int(time.time()*1000)}"
         ts = ThreadState(thread_id=local_tid, label="company_support", status="open", stage="initial_demand", drafts=[], satisfaction=None)
 
         cs = ComplaintState(
@@ -2284,7 +2310,11 @@ class ComplaintWarriorManager:
     def _combine_transcript(self, cs: ComplaintState, thread_id: str) -> str:
         parts: List[str] = []
         # email thread transcript if this is a Gmail thread
-        if not thread_id.startswith("LOCAL-"):
+        if self.uses_seznam:
+            for entry in self.case_mailbox(cs.complaint_id, thread_id).history():
+                if entry.status in {"sent", "received"}:
+                    parts.append(f"EMAIL From:{entry.email['From']} Subject:{entry.email['Subject']}\n{entry.text}")
+        elif not thread_id.startswith("LOCAL-"):
             th = get_thread(self.service, thread_id)
             messages = sorted(th.get("messages", []) or [], key=lambda m: int(m.get("internalDate", "0")))
             for m in messages:
@@ -2302,7 +2332,7 @@ class ComplaintWarriorManager:
 
         return "\n\n".join(parts).strip()
 
-    def draft_reply_now(self, complaint_id: str, thread_id: str):
+    def draft_reply_now(self, complaint_id: str, thread_id: str, *, reply_key: Optional[str] = None):
         cs = self.complaints[complaint_id]
         if self.should_pause_actions(cs):
             raise RuntimeError(self.pause_reason(cs))
@@ -2311,7 +2341,8 @@ class ComplaintWarriorManager:
         )
         ts = cs.threads[thread_id]
         strategy = _resolution_strategy_from_dict(cs.strategy)
-        self._ensure_gmail()
+        if not self.uses_seznam:
+            self._ensure_gmail()
         combined = self._combine_transcript(cs, thread_id)
         user_data = {
             "available_docs": [os.path.basename(p) for p in cs.docs if os.path.exists(p)],
@@ -2329,6 +2360,11 @@ class ComplaintWarriorManager:
             log_cb=self.log_cb,
         )
         ts.drafts = decision.drafts
+        if self.uses_seznam:
+            # Two sessions may draft the same initial demand or handle the same reply.
+            batch = reply_key or ("initial" if ts.stage == "initial_demand" else secrets.token_hex(16))
+            for index, draft in enumerate(ts.drafts or []):
+                draft["cw_draft_key"] = f"{batch}:{index}"
         ts.last_decision = asdict(decision)
         ts.stage = decision.complaint_stage
 
@@ -2461,16 +2497,22 @@ class ComplaintWarriorManager:
                     + body
                 )
 
-            self._ensure_gmail()
-            res = send_email_with_attachments(
-                self.service,
-                to_email=to_email,
-                subject=subject,
-                body_text=body,
-                attachments=[p for p in attachments if p and os.path.exists(p)],
-                thread_id=None if thread_id.startswith("LOCAL-") else thread_id,
-            )
+            files = [p for p in attachments if p and os.path.exists(p)]
+            if self.uses_seznam:
+                draft_key = d.get("cw_draft_key") or hashlib.sha256(
+                    json.dumps([i, d, to_email], sort_keys=True).encode()).hexdigest()
+                res = self.case_mailbox(complaint_id, thread_id).send(
+                    draft_key, cs.user_name, to_email, subject, body, files)
+                mail_meta = {"provider": "seznam", "message_id": res["id"]}
+                ts.stage = "awaiting_company_response"
+            else:
+                self._ensure_gmail()
+                res = send_email_with_attachments(self.service, to_email, subject, body, files,
+                                                   None if thread_id.startswith("LOCAL-") else thread_id)
+                mail_meta = {"gmail_msg_id": res.get("id"), "gmail_thread_id": res.get("threadId")}
             sent.append(res)
+            if self.uses_seznam and any(ev.get("meta", {}).get("message_id") == res["id"] for ev in cs.activities):
+                continue
 
             # if local thread got sent, replace local id with actual gmail thread id if present
             if thread_id.startswith("LOCAL-") and res.get("threadId"):
@@ -2492,7 +2534,7 @@ class ComplaintWarriorManager:
             self._append_activity(
                 cs, "email", "sent", "Email sent",
                 body[:500],
-                {"thread_id": thread_id, "gmail_msg_id": res.get("id"), "gmail_thread_id": res.get("threadId"), "subject": subject, **routing_meta}
+                {"thread_id": thread_id, **mail_meta, "subject": subject, **routing_meta}
             )
 
         cs.current_status_summary = "Initial demand sent; waiting for company response." if ts.stage == "awaiting_company_response" else cs.current_status_summary
@@ -2602,6 +2644,14 @@ class ComplaintWarriorManager:
             for tid, ts in list(cs.threads.items()):
                 if tid.startswith("LOCAL-") or ts.status == "resolved":
                     continue
+                if self.uses_seznam:
+                    case_mail = self.case_mailbox(cid, tid)
+                    case_mail.sync()
+                    with case_mail.next_reply() as entry:
+                        if entry and self._handle_mail_reply(cs, ts, entry.key, str(entry.email.get("From", "")),
+                                                            str(entry.email.get("Subject", "")), entry.text, trusted):
+                            return
+                    continue
                 self._ensure_gmail()
                 msg = self._newest_unprocessed_inbound(tid, ts.last_handled_msg_id)
                 if not msg:
@@ -2612,43 +2662,32 @@ class ComplaintWarriorManager:
                 frm = get_header(headers, "From")
                 subj = get_header(headers, "Subject")
                 inbound_text = decode_best_effort_text(payload).strip()
-                discovered_fields = self._learn_contacts_from_text(
-                    cs,
-                    f"From: {frm}\n{inbound_text}",
-                    source="communication_inbound_email",
-                    require_phone_context=False,
-                )
-                if discovered_fields and cs.company_name:
-                    self._upsert_shared_business_contact(cs.company_name, {
-                        "email": cs.company_email, "phone": cs.company_phone,
-                        "website": cs.company_website,
-                        "source": "communication_inbound_email",
-                        "confidence": 0.90,
-                    })
-
-                self._append_activity(cs, "email", "received", f"Email received from {frm}", inbound_text[:1000], {"thread_id": tid, "subject": subj, "msg_id": msg.get("id")})
-                ts.last_handled_msg_id = msg.get("id")
-                add_label(self.service, msg["id"], self.processed_label_id)
-
-                resolved = self._apply_satisfaction(cs, ts, inbound_text=inbound_text, trusted=trusted)
-
-                # If resolved, stop the loop completely
-                if resolved:
-                    self._save(cs)
+                if self._handle_mail_reply(cs, ts, msg["id"], frm, subj, inbound_text, trusted):
                     return
 
-                # Otherwise continue workflow unless the case remains paused.
-                if self.should_pause_actions(cs):
-                    self._save(cs)
-                    continue
-
-                self.draft_reply_now(cid, tid)
-
-                # Manual mode still drafts but does NOT auto-send
-                if trusted and cs.auto_send_policy == "auto_send":
-                    self.send_selected_drafts(cid, tid, [0], attachments=cs.docs)
-
-                self._save(cs)
+    def _handle_mail_reply(self, cs, ts, msg_id, frm, subj, inbound_text, trusted):
+        cid, tid = cs.complaint_id, ts.thread_id
+        discovered = self._learn_contacts_from_text(cs, f"From: {frm}\n{inbound_text}",
+                                                    source="communication_inbound_email", require_phone_context=False)
+        if discovered and cs.company_name:
+            self._upsert_shared_business_contact(cs.company_name, {
+                "email": cs.company_email, "phone": cs.company_phone, "website": cs.company_website,
+                "source": "communication_inbound_email", "confidence": 0.90,
+            })
+        if not self.uses_seznam or not any(ev.get("meta", {}).get("msg_id") == msg_id
+                                           and ev["meta"].get("thread_id") == tid for ev in cs.activities):
+            self._append_activity(cs, "email", "received", f"Email received from {frm}", inbound_text[:1000],
+                                  {"thread_id": tid, "subject": subj, "msg_id": msg_id})
+        ts.last_handled_msg_id = msg_id
+        if not self.uses_seznam:
+            add_label(self.service, msg_id, self.processed_label_id)
+        resolved = self._apply_satisfaction(cs, ts, inbound_text=inbound_text, trusted=trusted)
+        if not resolved and not self.should_pause_actions(cs):
+            self.draft_reply_now(cid, tid, reply_key="reply:" + msg_id)
+            if trusted and cs.auto_send_policy == "auto_send":
+                self.send_selected_drafts(cid, tid, [0], attachments=cs.docs)
+        self._save(cs)
+        return resolved
 
 
     # -------------------- no-email-reply phone follow-up --------------------
@@ -2739,7 +2778,11 @@ class ComplaintWarriorManager:
                 latest_inbound = ev
                 latest_inbound_dt = ts_dt
 
-        if latest_inbound_dt:
+        # An inbox refresh can receive a reply before the workflow processes it.
+        reply_ts = (latest_inbound or {}).get("ts")
+        if self.uses_seznam and not reply_ts:
+            reply_ts = self.case_mailbox(complaint_id, thread_id).reply_since_last_send()
+        if reply_ts:
             return {
                 "due": False,
                 "reason": "A reply was received after the last sent email.",
@@ -2747,7 +2790,7 @@ class ComplaintWarriorManager:
                 "attempts": 0,
                 "remaining_attempts": max_attempts,
                 "last_sent_ts": sent_ts,
-                "latest_reply_ts": latest_inbound.get("ts") or "",
+                "latest_reply_ts": reply_ts,
             }
 
         attempts = 0
@@ -2861,7 +2904,6 @@ class ComplaintWarriorManager:
                     self.draft_reply_now(cid, tid)
                     if trusted and cs.auto_send_policy == "auto_send" and ts.stage == "awaiting_company_response":
                         self.send_selected_drafts(cid, tid, [0], attachments=cs.docs)
-        self._ensure_gmail()
         self.poll_once(trusted=trusted)
 
         # After polling email, if a sent email has had no reply for 3 days,

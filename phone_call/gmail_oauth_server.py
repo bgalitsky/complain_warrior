@@ -5,13 +5,14 @@ import sqlite3
 import time
 from pathlib import Path
 
-from flask import Flask, jsonify, redirect, request, session, abort
+from flask import Flask, jsonify, redirect, render_template, request, session, abort
 from google_auth_oauthlib.flow import Flow
 from googleapiclient.discovery import build
 from google.oauth2.credentials import Credentials
 from werkzeug.middleware.proxy_fix import ProxyFix
 
-from cw_auth import COOKIE_NAME, SESSION_SECONDS, TOKEN_DB, create_session, session_email, revoke_session
+from cw_auth import (COOKIE_NAME, SESSION_SECONDS, TOKEN_DB, create_session, is_local_account,
+                     local_login, session_email, revoke_session)
 
 # ---- Config (via env vars) -------------------------------------------------
 APP_DIR = Path(__file__).resolve().parent
@@ -167,9 +168,12 @@ def oauth2callback():
 
     # Multi-user: store under the actual Gmail address.
     save_token(email, token_json)
+    return signed_in(email)
 
+
+def signed_in(identity):
     revoke_session(request.cookies.get(COOKIE_NAME), DB_PATH)
-    login_secret = create_session(email, DB_PATH)
+    login_secret = create_session(identity, DB_PATH)
     session.clear()
     response = redirect(f"{PUBLIC_BASE}/complaint_warrior/")
     response.set_cookie(COOKIE_NAME, login_secret, max_age=SESSION_SECONDS,
@@ -177,11 +181,37 @@ def oauth2callback():
     return response
 
 
+@app.route("/auth/account/<mode>", methods=["GET", "POST"])
+def local_account(mode):
+    if mode not in {"new", "login"}:
+        abort(404)
+    error, username = "", ""
+    if request.method == "POST":
+        supplied = request.form.get("csrf", "")
+        expected = session.pop("local_csrf", "")
+        if not expected or not secrets.compare_digest(expected.encode(), supplied.encode()):
+            abort(400, "The sign-in form expired. Open it again.")
+        username = request.form.get("username", "")
+        try:
+            owner = local_login(username, request.form.get("password", ""), register=mode == "new",
+                                remote=request.remote_addr or "unknown", db_path=DB_PATH)
+        except ValueError as exc:
+            error = str(exc)
+        else:
+            return signed_in(owner)
+    session["local_csrf"] = secrets.token_urlsafe(32)
+    return render_template("local_account.html", new=mode == "new", username=username,
+                           error=error, csrf=session["local_csrf"])
+
+
 @app.get("/auth/status")
 def auth_status():
     email = session_email(request.cookies.get(COOKIE_NAME), DB_PATH)
     if not email:
         return jsonify({"connected": False}), 401
+    if is_local_account(email):
+        return jsonify({"connected": False, "authenticated": True, "provider": "seznam",
+                        "username": email[3:]})
     return jsonify({"connected": load_token(email) is not None, "email": email})
 
 

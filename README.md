@@ -2,7 +2,7 @@
 
 **Complaint Warrior** is a human-supervised, AI-assisted system for managing consumer disputes from the initial complaint through negotiation, phone follow-up, chargeback, regulatory escalation, public escalation, and California small-claims preparation.
 
-The project combines a Streamlit interface, Gmail integration, automated phone calls, evidence management, business-contact discovery, and SQLite-backed case tracking. The system is designed to keep the user in control of consequential actions such as sending messages, placing calls, filing disputes, and submitting court documents.
+The project combines a Streamlit interface, Gmail and Seznam email integration, automated phone calls, evidence management, business-contact discovery, and SQLite-backed case tracking. The system is designed to keep the user in control of consequential actions such as sending messages, placing calls, filing disputes, and submitting court documents.
 
 > **Important:** Complaint Warrior is an experimental research and workflow-support system. It does not provide legal advice, represent users in court, guarantee a refund, or guarantee that a filing will be accepted.
 
@@ -14,7 +14,7 @@ The project combines a Streamlit interface, Gmail integration, automated phone c
 - Rewrite an informal complaint into a professional demand.
 - Extract the requested remedy and resolution strategy.
 - Draft follow-up emails using the complaint and communication history.
-- Send email through the user's connected Gmail account.
+- Send email through a connected Gmail account or a Complaint Warrior account backed by Seznam.
 - Detect and process company replies.
 - Classify a response as resolved, rejected, partial, or unclear.
 - Schedule phone follow-up after unanswered email.
@@ -173,14 +173,46 @@ This table is separate from `subscribed_companies`. Discovering a contact does n
 
 ## Email behavior
 
-Complaint Warrior connects to Gmail using OAuth tokens stored in SQLite.
+**Sign in with Google** uses the existing Gmail mailbox, OAuth tokens and Gmail threads.
+**New account** creates a Complaint Warrior username and password. Returning users choose
+**Sign in to Complaint Warrior**. These accounts use one operator-owned Seznam mailbox.
+Users read full messages, reply history and attachments in **Case correspondence**.
+
+#### Configure Seznam case mail
+
+1. In Seznam Email Profi, connect the mail domain you control and create a real mailbox
+   for the application. Enable the domain's catch-all and direct it to this mailbox.
+   Use a domain dedicated to case mail if your existing domain already receives mail elsewhere.
+   [Seznam domain setup](https://o-seznam.cz/napoveda/email/profi/pridani-domeny/napojeni-existujici-domeny/)
+   and [catch-all instructions](https://o-seznam.cz/napoveda/email/profi/organizace-domeny-a-schranky/domenovy-kos/).
+2. Set `CW_SEZNAM_MAILBOX` to that full email address and `CW_SEZNAM_PASSWORD` to its
+   mail-client credential in the service environment. Supply `CW_SEZNAM_REPLY_DOMAIN` only
+   when the catch-all uses another domain. The Python client uses TLS on SMTP port 465
+   and IMAP port 993. [Provider settings](https://o-seznam.cz/napoveda/email/mohlo-by-se-hodit/postovni-programy-a-aplikace/).
+3. Use the same `GMAIL_TOKEN_DB` path and `PUBLIC_BASE` for the Flask sign-in service
+   and Streamlit. Expose `/auth/account/new` and `/auth/account/login` over HTTPS using
+   the supplied nginx routes. Restart both services after updating the environment.
+
+Each case thread gets a random reply address. The app associates inbound mail with the
+address or a reference to a message sent in that thread. It checks for replies when the
+case is opened, every minute while displayed, on **Check for replies**, and during an
+automated step. Seznam holds incoming mail while the user is away. An inbox refresh
+only imports correspondence. The existing communication policy controls workflow sends.
+If SMTP delivery is uncertain, the conversation marks the message and automatic retries
+of that draft are suppressed.
+
+Local accounts and revocable sessions live in the sign-in database. Seznam cases and
+the full MIME messages live in `seznam/cw_store.sqlite` beside the default case database
+(override with `CW_SEZNAM_CASE_DB`). Back up both databases. The standalone Gmail-based
+tools continue to use their existing case database. Development recipient redirects
+also apply to Seznam.
 
 Supported operations include:
 
 - Drafting a message from the complaint state
 - Sending selected drafts
-- Reading replies in the associated Gmail thread
-- Applying a processed label
+- Reading replies in the associated Gmail thread or in the Seznam case inbox
+- Marking processed replies with a Gmail label or in the Seznam case history
 - Combining email and phone history for the next decision
 
 ### Production safety
@@ -275,7 +307,8 @@ complain_warrior/
 ## Requirements
 
 - Python 3.9 or newer
-- Streamlit
+- Streamlit 1.41 or newer
+- Flask and Werkzeug 2.3 or newer for sign-in
 - SQLite
 - `requests`
 - Google API client and OAuth libraries
