@@ -48,11 +48,14 @@ def selected_payload(secret, token_db=TOKEN_DB):
         raise LookupError('Open and select your complaint in CW first.')
     raw = _record(row[1], email, row[0])
     from cw_export import build_export, from_native
+    from cw_attachment_facts import enrich_values_from_attachments
     # Repeat login check after the database read; do not cache payloads across users.
     if session_email(secret, token_db) != email:
         raise PermissionError('Sign in to CW again.')
     contact_email = "" if is_local_account(email) else email
-    return json.loads(build_export(row[0], from_native(raw, contact_email)))
+    values = from_native(raw, contact_email)
+    values = enrich_values_from_attachments(raw, values)
+    return json.loads(build_export(row[0], values))
 
 
 def register_routes(app, cookie_name, token_db=TOKEN_DB):
@@ -78,3 +81,4 @@ def register_routes(app, cookie_name, token_db=TOKEN_DB):
             return jsonify({'error':'Select a complaint in CW, then click the extension again.'}), 404
         except (sqlite3.Error, OSError, ValueError, ImportError):
             return jsonify({'error':'Selected complaint cannot be read. Check the CW server configuration.'}), 503
+
