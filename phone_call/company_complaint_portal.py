@@ -68,7 +68,9 @@ def _normalize_url(value):
     parsed = urlparse(value)
     if parsed.scheme not in {"http", "https"} or not parsed.hostname:
         return ""
-    return parsed._replace(fragment="", username=None, password=None).geturl()
+    if parsed.username or parsed.password:
+        return ""
+    return parsed._replace(fragment="").geturl()
 
 
 def _public_host(hostname):
