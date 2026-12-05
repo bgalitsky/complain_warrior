@@ -620,7 +620,7 @@ def _discover_company_complaint_portal(company_name: str, company_website: str) 
 @st.cache_data(show_spinner=False)
 def _browser_extension_bundle() -> tuple:
     path = Path(os.environ.get(
-        "CW_EXTENSION_ZIP_PATH", "complaint-warrior-extension-0.4.0.zip"
+        "CW_EXTENSION_ZIP_PATH", "complaint-warrior-extension-0.4.1.zip"
     ))
     try:
         if path.is_file() and path.stat().st_size <= 10 * 1024 * 1024:
@@ -628,6 +628,54 @@ def _browser_extension_bundle() -> tuple:
     except OSError:
         pass
     return "", b""
+
+
+def _browser_extension_ready() -> bool:
+    try:
+        from cw_extension_bridge import extension_ready
+        return extension_ready(st.context.cookies.get(COOKIE_NAME), TOKEN_DB)
+    except (ImportError, AttributeError, sqlite3.Error, OSError):
+        return False
+
+
+@st.dialog("Prepare Complaint Warrior autofill")
+def _browser_extension_first_use_dialog(complaint_id: str) -> None:
+    st.warning(
+        "Install the Complaint Warrior browser extension before opening the company form. "
+        "This message is shown only until a compatible extension connects or you confirm it is installed."
+    )
+    extension_name, extension_bytes = _browser_extension_bundle()
+    if extension_bytes:
+        st.download_button(
+            "Download browser extension 0.4.1",
+            data=extension_bytes,
+            file_name=extension_name,
+            mime="application/zip",
+            key=f"first_use_extension_download_{complaint_id}",
+            use_container_width=True,
+        )
+    else:
+        st.error("The extension ZIP is not installed on this Complaint Warrior server.")
+    st.markdown(
+        "1. Extract the ZIP to a permanent folder.  \n"
+        "2. Open `edge://extensions` or `chrome://extensions`.  \n"
+        "3. Enable **Developer mode** and click **Load unpacked**.  \n"
+        "4. Select the extracted folder containing `manifest.json`.  \n"
+        "5. Pin **Complaint Warrior Form Assistant**.  \n"
+        "6. Return here and confirm installation below."
+    )
+    if st.button(
+        "The extension is installed - continue",
+        type="primary",
+        key=f"confirm_extension_{complaint_id}",
+        use_container_width=True,
+    ):
+        try:
+            from cw_extension_bridge import confirm_extension_installed
+            confirm_extension_installed(st.context.cookies.get(COOKIE_NAME), TOKEN_DB)
+            st.rerun()
+        except Exception as exc:
+            st.error(f"Could not save extension confirmation: {exc}")
 
 
 def _selected_contact_keys(complaint_id: str) -> dict:
@@ -1420,28 +1468,6 @@ def main():
 
             portal_website = contact.get("website") or ""
             st.markdown("##### File on the company website")
-            extension_name, extension_bytes = _browser_extension_bundle()
-            if extension_bytes:
-                st.download_button(
-                    "Download Complaint Warrior browser extension 0.4.0",
-                    data=extension_bytes,
-                    file_name=extension_name,
-                    mime="application/zip",
-                    key=f"download_cw_extension_{cid}",
-                )
-                with st.expander("How to install and use the extension"):
-                    st.markdown(
-                        "1. Extract the ZIP to a permanent folder.  \n"
-                        "2. Open `edge://extensions` or `chrome://extensions`.  \n"
-                        "3. Enable **Developer mode** and click **Load unpacked**.  \n"
-                        "4. Select the extracted folder that directly contains `manifest.json`.  \n"
-                        "5. Pin **Complaint Warrior Form Assistant**.  \n"
-                        "6. In CW, select this complaint and attach the relevant PDF/text files.  \n"
-                        "7. Open and log in to the company portal, reach the actual form, then click the pinned **CW** icon.  \n"
-                        "8. Review every filled value; CAPTCHA, uploads, signatures and final submission remain manual."
-                    )
-            else:
-                st.caption("The browser-extension download is not installed on this CW server.")
             if portal_website:
                 portal = st.session_state.manager.get_complaint_portal(cid)
                 if portal:
@@ -1455,16 +1481,22 @@ def main():
                         portal = st.session_state.manager.save_complaint_portal(cid, portal)
                 if portal.get("url"):
                     st.success("Complaint Warrior found a first-party complaint or customer-service page.")
-                    st.link_button(
+                    if _browser_extension_ready():
+                        st.link_button(
+                            "Open company complaint form and autofill",
+                            portal["url"],
+                            type="primary",
+                            help=(
+                                "The form opens in your browser. Log in, reach the form, "
+                                "then click the pinned CW icon and review every value."
+                            ),
+                        )
+                    elif st.button(
                         "Open company complaint form and autofill",
-                        portal["url"],
                         type="primary",
-                        help=(
-                            "The form opens in your browser. Use the Complaint Warrior "
-                            "Chrome/Edge extension to fill it from the selected case, then "
-                            "review every field and submit it yourself."
-                        ),
-                    )
+                        key=f"prepare_extension_{cid}",
+                    ):
+                        _browser_extension_first_use_dialog(cid)
                     st.caption(
                         "The selected case is already synchronized with the form assistant. "
                         "Complaint Warrior does not submit declarations, signatures, CAPTCHAs, "
