@@ -6,17 +6,18 @@ import streamlit as st
 from cw_attachment_facts import enrich_values_from_attachments
 from cw_auth import COOKIE_NAME, TOKEN_DB, is_local_account
 from cw_export import from_native
-from cw_extension_bridge import approve_hosted_field_plan
+from cw_extension_bridge import approve_hosted_field_plan, read_form_scan
 from cw_hosted_portal import (
-    PortalInspection, PortalInspectionError, hosted_browser_enabled, hosted_browser_key,
-    inspection_url, portal_inspection_target,
+    InspectionSnapshot, PortalInspection, PortalInspectionError, hosted_browser_enabled, hosted_browser_key,
+    inspection_url, match_local_form, portal_inspection_target, portal_login_url,
 )
 
 
 _ACTIVE = "cw_hosted_portal_inspection"
 _LINK = "cw_hosted_portal_link"
+_LOCAL_RESULT = "cw_local_form_match"
 _STATUS = {
-    "login_required": "This portal requires sign-in. Open it in your browser, sign in, and use the form assistant on the complaint page.",
+    "login_required": "Open the portal in your browser and sign in. On the complaint form, click CW and choose Inspect this form with OpenAI.",
     "manual_step": "The portal needs a manual step before the form is visible. Continue in your browser.",
     "no_form": "The hosted browser could not see a complaint form on this website.",
 }
@@ -34,15 +35,16 @@ def consume_hosted_inspection_link(complaints_by_id):
     if form_url is None:
         return None
     case_id = st.query_params.get("cw_case", "")
-    del st.query_params["cw_inspect"]
-    if "cw_case" in st.query_params:
-        del st.query_params["cw_case"]
+    scan_id = st.query_params.get("cw_scan", "")
+    for key in ("cw_inspect", "cw_case", "cw_scan"):
+        if key in st.query_params:
+            del st.query_params[key]
     complaint = complaints_by_id.get(case_id)
     target = inspection_url(form_url)
     if not complaint or not target:
         st.warning("Open the complaint in Complaint Warrior, then choose Inspect form with OpenAI.")
         return None
-    st.session_state[_LINK] = (complaint.complaint_id, target)
+    st.session_state[_LINK] = (complaint.complaint_id, target, scan_id)
     return complaint
 
 
@@ -89,7 +91,7 @@ def _show_result(view, complaint, owner, source_path, portal_url, require_login)
         for field in guide["fields"]
     ]
     if not rows:
-        st.info("The hosted browser found a form with no unambiguous field matches.")
+        st.info("OpenAI found no unambiguous case fields to use on this form.")
         return
     st.dataframe(rows, hide_index=True)
     available = [field for field in guide["fields"] if values.get(field["key"])]
@@ -113,13 +115,39 @@ def _show_result(view, complaint, owner, source_path, portal_url, require_login)
                 st.error("Could not prepare the matches for browser autofill.")
 
 
+def _show_local_match(scan_id, target, complaint, portal_url, owner, source_path, require_login):
+    st.caption("OpenAI receives the labels and types of blank fields from your browser. Complaint Warrior matches your case values here.")
+    st.text(target)
+    identity = (scan_id, target, complaint.complaint_id, portal_url, owner)
+    result = st.session_state.get(_LOCAL_RESULT)
+    if st.button("Match fields from my browser", key="cw_local_match_start"):
+        if require_login() != owner:
+            st.stop()
+        try:
+            fields = read_form_scan(
+                st.context.cookies.get(COOKIE_NAME), complaint.complaint_id,
+                source_path, portal_url, target, scan_id, TOKEN_DB,
+            )
+            with st.spinner("Matching form labels with OpenAI…"):
+                guide = match_local_form(target, fields)
+            result = (identity, InspectionSnapshot(done=True, guide=guide))
+            st.session_state[_LOCAL_RESULT] = result
+        except (PermissionError, LookupError, PortalInspectionError) as exc:
+            st.warning(str(exc))
+        except (OSError, sqlite3.Error, ValueError):
+            st.warning("Complaint Warrior could not read the form description.")
+    if result and result[0] == identity:
+        _show_result(result[1], complaint, owner, source_path, portal_url, require_login)
+
+
 def render_hosted_inspection(complaint, portal_url, owner, source_path, require_login):
-    link = st.session_state.get(_LINK)
-    current_url = link[1] if link and link[0] == complaint.complaint_id else ""
+    case_id, current_url, scan_id = st.session_state.get(_LINK, (None, "", ""))
+    if case_id != complaint.complaint_id:
+        current_url = scan_id = ""
     target = portal_inspection_target(portal_url, current_url)
     identity = (owner, complaint.complaint_id, portal_url, target)
     active = st.session_state.get(_ACTIVE)
-    if active and active[0] != identity:
+    if active and (active[0] != identity or scan_id):
         clear_hosted_inspection()
         active = None
     disabled_reason = ""
@@ -135,6 +163,13 @@ def render_hosted_inspection(complaint, portal_url, owner, source_path, require_
     with st.expander("Inspect form with OpenAI", expanded=bool(active or current_url)):
         if disabled_reason:
             st.info(disabled_reason)
+            return
+        if scan_id and current_url == target:
+            _show_local_match(scan_id, target, complaint, portal_url, owner, source_path, require_login)
+            return
+        if portal_login_url(target):
+            st.info("Sign in on the company portal, open the complaint form, then click CW and choose Inspect this form with OpenAI.")
+            st.link_button("Sign in on the portal", target)
             return
         if current_url and target != current_url:
             st.info("The current tab is on another website. The cloud browser will use the saved company portal.")

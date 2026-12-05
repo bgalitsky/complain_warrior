@@ -628,7 +628,8 @@ def _discover_company_complaint_portal(company_name: str, company_website: str) 
 def _browser_extension_bundle() -> tuple:
     configured = os.environ.get("CW_EXTENSION_ZIP_PATH")
     filenames = [configured] if configured else [
-        "complaint-warrior-extension-0.4.4.zip", "complaint-warrior-extension-0.4.3.zip",
+        "complaint-warrior-extension-0.4.5.zip", "complaint-warrior-extension-0.4.4.zip",
+        "complaint-warrior-extension-0.4.3.zip",
         "complaint-warrior-extension-0.4.2.zip",
         "complaint-warrior-extension-0.4.1.zip",
     ]

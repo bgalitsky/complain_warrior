@@ -143,21 +143,34 @@
     return results;
   }
   function report(result) {
-    const {message, inspectionLink} = typeof result === 'string' ? {message:result} : result;
+    const {message, matchCase} = typeof result === 'string' ? {message:result} : result;
     document.getElementById('__cw_fill_status')?.remove();
     const box = document.createElement('div'); box.id = '__cw_fill_status';
     box.setAttribute('role', 'status');
     box.style.cssText = 'position:fixed;right:16px;bottom:16px;z-index:2147483647;background:#12344d;color:white;padding:16px;border-radius:10px;max-width:430px;font:14px/1.5 system-ui;box-shadow:0 4px 24px #0005;white-space:pre-wrap';
     const text = document.createElement('span'); text.textContent = message;
     box.append(text);
-    if (inspectionLink) {
-      const link = document.createElement('a');
-      link.href = inspectionLink;
-      link.target = '_blank';
-      link.rel = 'noopener noreferrer';
-      link.textContent = 'Inspect this form with OpenAI';
-      link.style.cssText = 'display:block;width:fit-content;margin-top:8px;color:#c7e9ff;text-decoration:underline';
-      box.append(link);
+    if (matchCase) {
+      const inspect = document.createElement('button');
+      inspect.type = 'button';
+      inspect.textContent = 'Inspect this form with OpenAI';
+      inspect.style.cssText = 'display:block;margin-top:8px;padding:5px 10px';
+      const status = document.createElement('div');
+      inspect.addEventListener('click', async event => {
+        if (!event.isTrusted) return;
+        inspect.disabled = true;
+        status.textContent = 'Opening field matching in Complaint Warrior…';
+        try {
+          const response = await chrome.runtime.sendMessage({type:'cw.match-form',complaintId:matchCase});
+          status.textContent = response?.ok ? 'Continue in the Complaint Warrior tab.' :
+            (response?.error || 'Could not open field matching.');
+        } catch {
+          status.textContent = 'Could not open field matching. Click CW again.';
+        } finally {
+          inspect.disabled = false;
+        }
+      });
+      box.append(inspect, status);
     }
     const close = document.createElement('button'); close.type='button'; close.textContent='Dismiss';
     close.style.cssText='display:block;margin-top:8px;padding:5px 10px'; close.onclick=()=>box.remove();

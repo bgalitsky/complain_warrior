@@ -191,3 +191,48 @@ class HostedFieldPlanBridgeTests(unittest.TestCase):
                 bridge.activate("alice-1", "1", cases.db_path, db)
                 cases.upsert("a@example.com", "1", {**raw, "company_website": "https://changed.example.com"})
                 self.assertNotIn("hosted_field_plan", bridge.selected_payload("alice-1", db, "0.4.2"))
+
+    def test_signed_in_labels_are_bound_to_the_same_session_case_and_form(self):
+        portal = "https://support.example.com/login"
+        fields = [{"label": "Tell us what went wrong", "kind": "textarea"}]
+        data = {"complaint_id": "1", "form_url": PORTAL + "?session=private", "fields": fields}
+        with tempfile.TemporaryDirectory() as temp:
+            db = Path(temp) / "tokens.sqlite"
+            cases = ComplaintStore(str(Path(temp) / "cases.sqlite"))
+            raw = {"company_website": "https://example.com", "contact_discovery": {
+                "complaint_portal": {"company_website": "https://example.com", "url": portal}}}
+            sessions = {"alice-1": "a@example.com", "alice-2": "a@example.com", "bob": "b@example.com"}
+            cases.upsert("a@example.com", "1", raw)
+            cases.upsert("b@example.com", "1", raw)
+            with patch.object(bridge, "session_email", side_effect=lambda secret, path: sessions.get(secret)):
+                bridge.activate("alice-1", "1", cases.db_path, db)
+                result = bridge.store_form_scan("alice-1", data, db)
+                self.assertEqual(result["form_url"], PORTAL)
+                args = ("1", cases.db_path, portal, PORTAL, result["scan_id"], db)
+                self.assertEqual(bridge.read_form_scan("alice-1", *args), fields)
+                for other in ("alice-2", "bob"):
+                    with self.assertRaises(LookupError):
+                        bridge.read_form_scan(other, *args)
+                with self.assertRaises(LookupError):
+                    bridge.read_form_scan("alice-1", *args[:3], portal, *args[4:])
+                for input_fields in ([{**fields[0], "value": "a private value"}],
+                                     [{"label": "Password", "kind": "password"}]):
+                    with self.assertRaises(ValueError):
+                        bridge.store_form_scan("alice-1", {**data, "fields": input_fields}, db)
+                for url in (portal, "https://other.example.com/complaints"):
+                    with self.assertRaises(ValueError):
+                        bridge.store_form_scan("alice-1", {**data, "form_url": url}, db)
+
+    def test_local_matching_sends_only_labels_and_resolves_valid_indices(self):
+        fields = [{"label": "Tell us what went wrong", "kind": "textarea"}]
+        payload = {"output_text": json.dumps({"fields": [
+            {"index": 0, "key": "complaint.narrative"}, {"index": 99, "key": "consumer.email"},
+        ]})}
+        with patch.dict("os.environ", {"CW_HOSTED_PORTAL_ENABLED": "1", "CW_HOSTED_PORTAL_API_KEY": "test-key"}), \
+                patch.object(hosted.requests, "post", return_value=WireResponse(payload)) as post:
+            self.assertEqual(hosted.match_local_form(PORTAL, fields), FORM_RESULT)
+            self.assertEqual(post.call_args.args, (hosted.RESPONSES_URL,))
+            request = post.call_args.kwargs["json"]
+            self.assertFalse(request["store"])
+            self.assertEqual(json.loads(request["input"]), fields)
+            self.assertNotIn(PORTAL, json.dumps(request))

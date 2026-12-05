@@ -55,16 +55,13 @@ test('open shadow root controls discovered and dropdown labels exclude options',
  w.document.querySelector('#host').attachShadow({mode:'open'}).innerHTML='<label>Email<input type="email"></label>';
  const s=agent.scan();assert.deepEqual(Array.from(s.fields,f=>f.label),['Email','State']);dom.window.close();
 });
-test('the status shown on the portal opens cloud inspection in a new tab',()=>{
+test('the status on the portal offers an explicit form matching action',()=>{
  const {dom,w,agent}=fixture(form);
- const inspectionLink='https://app.knowledge-trail.com/complaint_warrior/?cw_case=case-1';
- agent.report({message:'CW 0.4.4 filled 1 field.',inspectionLink});
+ agent.report({message:'CW 0.4.5 filled 1 field.',matchCase:'case-1'});
  const status=w.document.getElementById('__cw_fill_status');
- const link=status.querySelector('a');
- assert.match(status.textContent,/CW 0\.4\.4/);
- assert.equal(link.textContent,'Inspect this form with OpenAI');
- assert.equal(link.href,inspectionLink);
- assert.equal(link.target,'_blank');
- assert.equal(link.rel,'noopener noreferrer');
+ const button=status.querySelector('button');
+ assert.match(status.textContent,/CW 0\.4\.5/);
+ assert.equal(button.textContent,'Inspect this form with OpenAI');
+ assert.equal(button.type,'button');
  dom.window.close();
 });

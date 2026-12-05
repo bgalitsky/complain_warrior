@@ -171,17 +171,16 @@ This table is separate from `subscribed_companies`. Discovering a contact does n
 
 ### Hosted form inspection
 
-Open **Inspect form with OpenAI** beside the saved company portal, or click
-**Inspect this form with OpenAI** in the Form Assistant message on the portal.
-The message opens the selected case in Complaint Warrior and passes the current
-form address for inspection when it matches the saved portal's origin. The
-inspection panel shows any missing server configuration.
+Open **Inspect form with OpenAI** beside the saved company portal to inspect a
+public form. The inspection panel shows any missing server configuration. If the
+saved address leads to sign-in, choose **Sign in on the portal** and open the
+complaint form in your own browser.
 
 Start the inspection and approve access to the displayed website. The hosted browser
 looks for the form and proposes matches between visible labels and case fields.
 Complaint Warrior adds the case values and attachment facts locally. Review the
 matches, then select **Use these matches for autofill**. Open the inspected page in
-the same browser profile and click **CW**. Form Assistant 0.4.4 applies the reviewed
+the same browser profile and click **CW**. Form Assistant 0.4.5 applies the reviewed
 matches to unique blank fields on that exact page for 15 minutes. You can also copy
 individual values from the review panel.
 
@@ -191,6 +190,13 @@ fresh browser with network access limited to the approved portal host. Sign in,
 complete CAPTCHAs and declarations, attach files, and submit in your own browser.
 Portals that hide the form behind login, require another origin, or depend on URL
 parameters may need the local Form Assistant from the start.
+
+On a form behind sign-in, click **CW**, then **Inspect this form with OpenAI**.
+The extension sends the labels and types of supported blank fields to the
+Complaint Warrior server. Click **Match fields from my browser** to request
+matches through the OpenAI Responses API. Login, form contents, and case values
+stay outside this model request. The app combines the returned mapping with
+case values for the same review and autofill workflow.
 
 #### Get OpenAI API access
 
@@ -243,7 +249,7 @@ share the updated authenticated form bridge. Use the same token database path
 for both services.
 
 ```bash
-python3 browser_extension/build_extension_zip.py phone_call/complaint-warrior-extension-0.4.4.zip
+python3 browser_extension/build_extension_zip.py phone_call/complaint-warrior-extension-0.4.5.zip
 ```
 
 If Streamlit runs from another working directory, point `CW_EXTENSION_ZIP_PATH`
