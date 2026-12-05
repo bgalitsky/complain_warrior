@@ -1405,13 +1405,19 @@ def main():
             if not any((contact.get("email"), contact.get("phone"), contact.get("website"))):
                 st.caption("No business contact is stored yet. Drafting or calling will discover only the contact required for that action.")
 
-            portal_website = selected_company_website or contact.get("website") or ""
+            portal_website = contact.get("website") or ""
             st.markdown("##### File on the company website")
             if portal_website:
-                with st.spinner("Checking the company website for its complaint form…"):
-                    portal = _discover_company_complaint_portal(
-                        getattr(cs, "company_name", "") or "", portal_website
-                    )
+                portal = st.session_state.manager.get_complaint_portal(cid)
+                if portal:
+                    st.caption("Using the complaint portal saved with this case.")
+                else:
+                    with st.spinner("Checking the company website for its complaint form…"):
+                        portal = _discover_company_complaint_portal(
+                            getattr(cs, "company_name", "") or "", portal_website
+                        )
+                    if portal.get("url"):
+                        portal = st.session_state.manager.save_complaint_portal(cid, portal)
                 if portal.get("url"):
                     st.success("Complaint Warrior found a first-party complaint or customer-service page.")
                     st.link_button(
@@ -1431,6 +1437,10 @@ def main():
                     )
                     if portal.get("method") == "openai_web_search":
                         st.caption("Portal identified with OpenAI web search and safety-checked by Complaint Warrior.")
+                    if st.button("Rediscover complaint portal", key=f"rediscover_portal_{cid}"):
+                        st.session_state.manager.clear_complaint_portal(cid)
+                        _discover_company_complaint_portal.clear()
+                        st.rerun()
                 else:
                     st.info(
                         portal.get("reason")
