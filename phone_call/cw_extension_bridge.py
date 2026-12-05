@@ -4,7 +4,7 @@ import hashlib
 import sqlite3
 import time
 from pathlib import Path
-from cw_auth import TOKEN_DB, session_email
+from cw_auth import TOKEN_DB, is_local_account, session_email
 
 
 def _record(db_path, email, complaint_id):
@@ -51,7 +51,8 @@ def selected_payload(secret, token_db=TOKEN_DB):
     # Repeat login check after the database read; do not cache payloads across users.
     if session_email(secret, token_db) != email:
         raise PermissionError('Sign in to CW again.')
-    return json.loads(build_export(row[0], from_native(raw, email)))
+    contact_email = "" if is_local_account(email) else email
+    return json.loads(build_export(row[0], from_native(raw, contact_email)))
 
 
 def register_routes(app, cookie_name, token_db=TOKEN_DB):

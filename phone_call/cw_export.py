@@ -6,7 +6,7 @@ SCHEMA = 'cw.form-assistant.v1'
 KEYS = (
     'consumer.full_name','consumer.first_name','consumer.last_name','consumer.email','consumer.phone',
     'consumer.street','consumer.city','consumer.state','consumer.postal_code','consumer.country',
-    'business.name','business.email','business.phone','business.street','business.city','business.state',
+    'business.name','business.email','business.phone','business.website','business.street','business.city','business.state',
     'business.postal_code','business.country','complaint.subject','complaint.narrative',
     'complaint.requested_resolution','complaint.amount','complaint.transaction_date',
     'complaint.reference','complaint.date','jurisdiction.country','jurisdiction.state',
@@ -38,6 +38,7 @@ def from_native(raw, owner_email):
         'consumer.country': ('user_country', 'consumer_country'),
         'business.name': ('company_name', 'defendant_legal_name'),
         'business.email': ('company_email',), 'business.phone': ('company_phone',),
+        'business.website': ('company_website', 'website'),
         'business.street': ('company_street', 'defendant_street'),
         'business.city': ('company_city', 'defendant_city'),
         'business.state': ('company_state', 'defendant_state'),
