@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "Complaint Warrior Form Assistant",
-  "version": "0.3.1",
-  "description": "Click to fill known blank form fields from your selected CW complaint. Review on the website.",
+  "version": "0.4.0",
+  "description": "Fill supported fields from the selected CW complaint and its attached documents. Review before submitting.",
   "minimum_chrome_version": "110",
   "permissions": [
     "activeTab",
@@ -21,3 +21,4 @@
     "https://app.knowledge-trail.com/*"
   ]
 }
+
