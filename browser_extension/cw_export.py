@@ -6,10 +6,10 @@ SCHEMA = 'cw.form-assistant.v1'
 KEYS = (
     'consumer.full_name','consumer.first_name','consumer.last_name','consumer.email','consumer.phone',
     'consumer.street','consumer.city','consumer.state','consumer.postal_code','consumer.country',
-    'business.name','business.email','business.phone','business.street','business.city','business.state',
+    'business.name','business.email','business.phone','business.website','business.street','business.city','business.state',
     'business.postal_code','business.country','complaint.subject','complaint.narrative',
     'complaint.requested_resolution','complaint.amount','complaint.transaction_date',
-    'complaint.reference','jurisdiction.country','jurisdiction.state',
+    'complaint.reference','complaint.profile_number','complaint.vehicle_registration','jurisdiction.country','jurisdiction.state',
 )
 
 
@@ -70,3 +70,4 @@ def render_export_panel(complaint_id, initial_values, verify_owner=None):
         except ValueError as exc:
             st.error(str(exc))
         st.caption('The JSON contains personal complaint data. Keep it private and remove it when finished. Exporting does not file or submit a complaint.')
+
