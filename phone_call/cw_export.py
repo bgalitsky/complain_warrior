@@ -9,7 +9,8 @@ KEYS = (
     'business.name','business.email','business.phone','business.website','business.street','business.city','business.state',
     'business.postal_code','business.country','complaint.subject','complaint.narrative',
     'complaint.requested_resolution','complaint.amount','complaint.transaction_date',
-    'complaint.reference','complaint.date','jurisdiction.country','jurisdiction.state',
+    'complaint.reference','complaint.profile_number','complaint.vehicle_registration',
+    'complaint.date','jurisdiction.country','jurisdiction.state',
 )
 
 
@@ -50,6 +51,8 @@ def from_native(raw, owner_email):
         'complaint.amount': ('amount_text', 'amount', 'disputed_amount'),
         'complaint.transaction_date': ('transaction_date', 'purchase_date'),
         'complaint.reference': ('order_number', 'invoice_number', 'booking_reference'),
+        'complaint.profile_number': ('profile_number',),
+        'complaint.vehicle_registration': ('vehicle_registration', 'vehicle_reg'),
         'complaint.date': ('created_at',),
         'jurisdiction.country': ('filing_country',), 'jurisdiction.state': ('filing_state',),
     }
@@ -131,3 +134,4 @@ def render_export_panel(complaint_id, initial_values, verify_owner=None, db_path
                                mime='application/json', key='cw_ext_backup_' + prefix)
         except ValueError as exc:
             st.info('JSON backup unavailable: ' + str(exc))
+
