@@ -18,6 +18,7 @@ import streamlit as st
 import streamlit.components.v1 as components
 
 from text_processor import TextProcessing
+from company_complaint_portal import discover_complaint_portal
 from complaint_manager_phone import (
     ComplaintWarriorManager,
     AUTO_SEND_POLICIES,
@@ -608,6 +609,12 @@ def _render_next_recommendation(manager, cid: str, tid: str):
                 st.rerun()
             except Exception as e:
                 st.error(str(e))
+
+
+@st.cache_data(ttl=24 * 60 * 60, show_spinner=False)
+def _discover_company_complaint_portal(company_website: str) -> dict:
+    """Cache read-only portal discovery; no form is ever submitted here."""
+    return discover_complaint_portal(company_website)
 
 
 def _selected_contact_keys(complaint_id: str) -> dict:
@@ -1397,6 +1404,39 @@ def main():
                 st.rerun()
             if not any((contact.get("email"), contact.get("phone"), contact.get("website"))):
                 st.caption("No business contact is stored yet. Drafting or calling will discover only the contact required for that action.")
+
+            portal_website = selected_company_website or contact.get("website") or ""
+            st.markdown("##### File on the company website")
+            if portal_website:
+                with st.spinner("Checking the company website for its complaint form…"):
+                    portal = _discover_company_complaint_portal(portal_website)
+                if portal.get("url"):
+                    st.success("Complaint Warrior found a first-party complaint or customer-service page.")
+                    st.link_button(
+                        "Open company complaint form and autofill",
+                        portal["url"],
+                        type="primary",
+                        help=(
+                            "The form opens in your browser. Use the Complaint Warrior "
+                            "Chrome/Edge extension to fill it from the selected case, then "
+                            "review every field and submit it yourself."
+                        ),
+                    )
+                    st.caption(
+                        "The selected case is already synchronized with the form assistant. "
+                        "Complaint Warrior does not submit declarations, signatures, CAPTCHAs, "
+                        "payments, or the final complaint automatically."
+                    )
+                else:
+                    st.info(
+                        portal.get("reason")
+                        or "No first-party complaint form was found. You can still use email and phone."
+                    )
+            else:
+                st.caption(
+                    "Save the company website above. Complaint Warrior will then look for "
+                    "the company’s complaint, support, feedback, dispute, or contact form."
+                )
         except Exception as e:
             st.caption(f"Business contact status unavailable: {e}")
 
