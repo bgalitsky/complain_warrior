@@ -612,9 +612,9 @@ def _render_next_recommendation(manager, cid: str, tid: str):
 
 
 @st.cache_data(ttl=24 * 60 * 60, show_spinner=False)
-def _discover_company_complaint_portal(company_website: str) -> dict:
+def _discover_company_complaint_portal(company_name: str, company_website: str) -> dict:
     """Cache read-only portal discovery; no form is ever submitted here."""
-    return discover_complaint_portal(company_website)
+    return discover_complaint_portal(company_website, company_name=company_name)
 
 
 def _selected_contact_keys(complaint_id: str) -> dict:
@@ -1409,7 +1409,9 @@ def main():
             st.markdown("##### File on the company website")
             if portal_website:
                 with st.spinner("Checking the company website for its complaint form…"):
-                    portal = _discover_company_complaint_portal(portal_website)
+                    portal = _discover_company_complaint_portal(
+                        getattr(cs, "company_name", "") or "", portal_website
+                    )
                 if portal.get("url"):
                     st.success("Complaint Warrior found a first-party complaint or customer-service page.")
                     st.link_button(
@@ -1427,6 +1429,8 @@ def main():
                         "Complaint Warrior does not submit declarations, signatures, CAPTCHAs, "
                         "payments, or the final complaint automatically."
                     )
+                    if portal.get("method") == "openai_web_search":
+                        st.caption("Portal identified with OpenAI web search and safety-checked by Complaint Warrior.")
                 else:
                     st.info(
                         portal.get("reason")
@@ -1615,3 +1619,4 @@ def main():
 
 if __name__ == "__main__":
     main()
+
