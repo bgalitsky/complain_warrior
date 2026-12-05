@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import {parseComplaint, propose, SCHEMA} from '../chrome/engine.js';
 const values = {'consumer.email':'a@example.com','business.email':'company@example.com',
  'consumer.state':'CA','jurisdiction.state':'Florida','business.name':'Acme',
- 'consumer.full_name':'Alice','complaint.narrative':'A missing refund.'};
+ 'consumer.full_name':'Alice','complaint.narrative':'A missing refund.',
+ 'complaint.reference':'350103025'};
 const field=(label,section='', extra={})=>({label,section,tag:'input',autocomplete:'',...extra});
 test('party separation from fieldset and explicit labels',()=>{
  assert.equal(propose(field('Email','Business details'),values).key,'business.email');
@@ -29,7 +30,12 @@ test('unknown fields and missing facts left manual',()=>{
  assert.equal(propose(field('Category'),values),null);
  assert.equal(propose(field('First name'),values),null);
  assert.equal(propose(field('Signature name'),values),null);
- assert.equal(propose(field('Order number'),values),null);
+ assert.equal(propose(field('Order number'),{...values,'complaint.reference':''}),null);
+});
+test('Budget description and rental agreement fields use complaint and attachment facts',()=>{
+ assert.equal(propose(field('Description'),values).key,'complaint.narrative');
+ assert.equal(propose(field('Rental Agreement Number'),values).key,'complaint.reference');
+ assert.equal(propose(field('Rental Agreement Number'),values).value,'350103025');
 });
 test('server bridge accepts company website',()=>{
  const parsed=parseComplaint({schema:SCHEMA,complaint_id:'budget-1',values:{
@@ -43,3 +49,4 @@ test('import strict schema no auth material',()=>{
  for(const input of [{schema:'other'}, {schema:SCHEMA,complaint_id:'1',values:{password:'x'}},
   {schema:SCHEMA,complaint_id:'1',values:{'consumer.email':{value:'x'}}}])assert.throws(()=>parseComplaint(input));
 });
+
