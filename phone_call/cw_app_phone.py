@@ -617,6 +617,19 @@ def _discover_company_complaint_portal(company_name: str, company_website: str) 
     return discover_complaint_portal(company_website, company_name=company_name)
 
 
+@st.cache_data(show_spinner=False)
+def _browser_extension_bundle() -> tuple:
+    path = Path(os.environ.get(
+        "CW_EXTENSION_ZIP_PATH", "complaint-warrior-extension-0.4.0.zip"
+    ))
+    try:
+        if path.is_file() and path.stat().st_size <= 10 * 1024 * 1024:
+            return path.name, path.read_bytes()
+    except OSError:
+        pass
+    return "", b""
+
+
 def _selected_contact_keys(complaint_id: str) -> dict:
     safe = re.sub(r"[^A-Za-z0-9_-]", "_", complaint_id or "none")
     return {
@@ -1407,6 +1420,28 @@ def main():
 
             portal_website = contact.get("website") or ""
             st.markdown("##### File on the company website")
+            extension_name, extension_bytes = _browser_extension_bundle()
+            if extension_bytes:
+                st.download_button(
+                    "Download Complaint Warrior browser extension 0.4.0",
+                    data=extension_bytes,
+                    file_name=extension_name,
+                    mime="application/zip",
+                    key=f"download_cw_extension_{cid}",
+                )
+                with st.expander("How to install and use the extension"):
+                    st.markdown(
+                        "1. Extract the ZIP to a permanent folder.  \n"
+                        "2. Open `edge://extensions` or `chrome://extensions`.  \n"
+                        "3. Enable **Developer mode** and click **Load unpacked**.  \n"
+                        "4. Select the extracted folder that directly contains `manifest.json`.  \n"
+                        "5. Pin **Complaint Warrior Form Assistant**.  \n"
+                        "6. In CW, select this complaint and attach the relevant PDF/text files.  \n"
+                        "7. Open and log in to the company portal, reach the actual form, then click the pinned **CW** icon.  \n"
+                        "8. Review every filled value; CAPTCHA, uploads, signatures and final submission remain manual."
+                    )
+            else:
+                st.caption("The browser-extension download is not installed on this CW server.")
             if portal_website:
                 portal = st.session_state.manager.get_complaint_portal(cid)
                 if portal:
