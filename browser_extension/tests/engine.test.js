@@ -31,6 +31,13 @@ test('unknown fields and missing facts left manual',()=>{
  assert.equal(propose(field('Signature name'),values),null);
  assert.equal(propose(field('Order number'),values),null);
 });
+test('server bridge accepts company website',()=>{
+ const parsed=parseComplaint({schema:SCHEMA,complaint_id:'budget-1',values:{
+  'business.name':'Budget','business.website':'https://www.budget.com',
+  'complaint.subject':'Rental complaint'
+ }});
+ assert.equal(parsed.values['business.website'],'https://www.budget.com');
+});
 test('import strict schema no auth material',()=>{
  assert.deepEqual(parseComplaint({schema:SCHEMA,complaint_id:'1',values}).values,values);
  for(const input of [{schema:'other'}, {schema:SCHEMA,complaint_id:'1',values:{password:'x'}},
