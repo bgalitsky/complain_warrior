@@ -15,7 +15,7 @@ TEXT_SUFFIXES = {".txt", ".md", ".csv", ".log"}
 # payment-card, signature, and credential data are deliberately not extracted.
 _PATTERNS = (
     ("complaint.reference", "rental_agreement",
-     re.compile(r"\b(?:rental\s+agreement(?:\s+number)?|rental\s+agreement\s+no\.?|RA)\s*[:#№]?\s*([A-Z0-9][A-Z0-9-]{5,24})\b", re.I)),
+     re.compile(r"\b(?:rental\s+agreement\s+(?:number|no\.?)|RA)\s*[:#№]?\s*([A-Z0-9][A-Z0-9-]{5,24})\b", re.I)),
     ("complaint.reference", "invoice",
      re.compile(r"\b(?:invoice|order|booking|reservation)\s*(?:number|no\.?|#)?\s*[:#№]?\s*([A-Z0-9][A-Z0-9-]{5,24})\b", re.I)),
     ("complaint.profile_number", "profile_number",
