@@ -6,6 +6,68 @@ import time
 from pathlib import Path
 from cw_auth import TOKEN_DB, is_local_account, session_email
 
+MIN_EXTENSION_VERSION = (0, 4, 1)
+
+
+def _version_tuple(value):
+    try:
+        parts = tuple(int(part) for part in str(value or "").split("."))
+        return (parts + (0, 0, 0))[:3]
+    except (TypeError, ValueError):
+        return (0, 0, 0)
+
+
+def _ensure_client_table(db):
+    db.execute(
+        'CREATE TABLE IF NOT EXISTS cw_extension_clients ('
+        'user_email TEXT PRIMARY KEY, version TEXT NOT NULL DEFAULT "", '
+        'last_seen REAL NOT NULL DEFAULT 0, user_confirmed INTEGER NOT NULL DEFAULT 0)'
+    )
+
+
+def _record_extension_client(email, version, token_db=TOKEN_DB):
+    version = str(version or "").strip()[:32]
+    if not version:
+        return
+    with sqlite3.connect(token_db) as db:
+        _ensure_client_table(db)
+        db.execute(
+            'INSERT INTO cw_extension_clients(user_email, version, last_seen, user_confirmed) '
+            'VALUES (?, ?, ?, 0) ON CONFLICT(user_email) DO UPDATE SET '
+            'version=excluded.version, last_seen=excluded.last_seen',
+            (email, version, time.time()),
+        )
+
+
+def extension_ready(secret, token_db=TOKEN_DB):
+    """True after a compatible extension connected or the user confirmed installation."""
+    email = session_email(secret, token_db)
+    if not email:
+        return False
+    with sqlite3.connect(token_db) as db:
+        _ensure_client_table(db)
+        row = db.execute(
+            'SELECT version, user_confirmed FROM cw_extension_clients WHERE user_email=?',
+            (email,),
+        ).fetchone()
+    return bool(row and (int(row[1] or 0) == 1 or _version_tuple(row[0]) >= MIN_EXTENSION_VERSION))
+
+
+def confirm_extension_installed(secret, token_db=TOKEN_DB):
+    """Persist the signed-in user's explicit 'already installed' acknowledgement."""
+    email = session_email(secret, token_db)
+    if not email:
+        raise PermissionError('Sign in to CW again.')
+    with sqlite3.connect(token_db) as db:
+        _ensure_client_table(db)
+        db.execute(
+            'INSERT INTO cw_extension_clients(user_email, version, last_seen, user_confirmed) '
+            'VALUES (?, "", ?, 1) ON CONFLICT(user_email) DO UPDATE SET '
+            'last_seen=excluded.last_seen, user_confirmed=1',
+            (email, time.time()),
+        )
+    return True
+
 
 def _record(db_path, email, complaint_id):
     path = Path(db_path).resolve()
@@ -36,7 +98,7 @@ def activate(secret, complaint_id, source_path, token_db=TOKEN_DB):
     return email
 
 
-def selected_payload(secret, token_db=TOKEN_DB):
+def selected_payload(secret, token_db=TOKEN_DB, extension_version=""):
     email = session_email(secret, token_db)
     if not email:
         raise PermissionError('Sign in to CW again.')
@@ -55,7 +117,9 @@ def selected_payload(secret, token_db=TOKEN_DB):
     contact_email = "" if is_local_account(email) else email
     values = from_native(raw, contact_email)
     values = enrich_values_from_attachments(raw, values)
-    return json.loads(build_export(row[0], values))
+    payload = json.loads(build_export(row[0], values))
+    _record_extension_client(email, extension_version, token_db)
+    return payload
 
 
 def register_routes(app, cookie_name, token_db=TOKEN_DB):
@@ -74,7 +138,10 @@ def register_routes(app, cookie_name, token_db=TOKEN_DB):
         if request.headers.get('X-CW-Extension') != '1':
             return jsonify({'error':'Use the CW extension.'}), 403
         try:
-            return jsonify(selected_payload(request.cookies.get(cookie_name), token_db))
+            return jsonify(selected_payload(
+                request.cookies.get(cookie_name), token_db,
+                request.headers.get('X-CW-Extension-Version', ''),
+            ))
         except PermissionError:
             return jsonify({'error':'CW login expired or unavailable. Sign in again.'}), 401
         except LookupError:
