@@ -1802,6 +1802,61 @@ class ComplaintWarriorManager:
             discovery_skipped=False,
         )
 
+    def get_complaint_portal(self, complaint_id: str) -> Dict[str, Any]:
+        """Return a saved portal only when it belongs to the current company website."""
+        cs = self.complaints[complaint_id]
+        saved = (cs.contact_discovery or {}).get("complaint_portal") or {}
+        if not isinstance(saved, dict):
+            return {}
+        current_website = (cs.company_website or "").strip().rstrip("/")
+        saved_website = str(saved.get("company_website") or "").strip().rstrip("/")
+        url = str(saved.get("url") or "").strip()
+        if not url or not current_website or saved_website != current_website:
+            return {}
+        return dict(saved)
+
+    def save_complaint_portal(self, complaint_id: str, portal: Dict[str, Any]) -> Dict[str, Any]:
+        """Persist a verified public complaint-form URL inside the complaint JSON."""
+        cs = self.complaints[complaint_id]
+        url = str((portal or {}).get("url") or "").strip()
+        if not re.match(r"^https?://", url, flags=re.IGNORECASE):
+            raise ValueError("A valid HTTP(S) complaint portal URL is required.")
+        company_website = (cs.company_website or "").strip()
+        if not company_website:
+            raise ValueError("Save the company website before saving its complaint portal.")
+        saved = {
+            "url": url,
+            "company_website": company_website,
+            "method": str((portal or {}).get("method") or ""),
+            "reason": str((portal or {}).get("reason") or ""),
+            "page_title": str((portal or {}).get("page_title") or ""),
+            "saved_at": now_ts(),
+        }
+        cs.contact_discovery = cs.contact_discovery or {}
+        previous = cs.contact_discovery.get("complaint_portal")
+        cs.contact_discovery["complaint_portal"] = saved
+        if previous != saved:
+            self._append_activity(
+                cs, "system", "portal_discovery", "Company complaint portal saved",
+                url, {"company_website": company_website, "method": saved["method"]},
+            )
+        else:
+            self._save(cs)
+        return dict(saved)
+
+    def clear_complaint_portal(self, complaint_id: str) -> None:
+        """Forget a stale saved portal so the UI can explicitly rediscover it."""
+        cs = self.complaints[complaint_id]
+        cs.contact_discovery = cs.contact_discovery or {}
+        removed = cs.contact_discovery.pop("complaint_portal", None)
+        if removed:
+            self._append_activity(
+                cs, "system", "portal_discovery", "Saved complaint portal cleared",
+                str(removed.get("url") or ""), {"reason": "manual rediscovery"},
+            )
+        else:
+            self._save(cs)
+
     def get_business_contact_summary(self, complaint_id: str) -> Dict[str, Any]:
         cs = self.complaints[complaint_id]
         field_sources = (cs.contact_discovery or {}).get("field_sources") or {}
@@ -1837,10 +1892,12 @@ class ComplaintWarriorManager:
             website = "https://" + website.lstrip("/")
 
         before = (cs.company_email, cs.company_phone, cs.company_website)
+        cs.contact_discovery = cs.contact_discovery or {}
+        if (cs.company_website or "").strip().rstrip("/") != website.strip().rstrip("/"):
+            cs.contact_discovery.pop("complaint_portal", None)
         cs.company_email = email
         cs.company_phone = phone
         cs.company_website = website
-        cs.contact_discovery = cs.contact_discovery or {}
         field_sources = cs.contact_discovery.get("field_sources")
         if not isinstance(field_sources, dict):
             field_sources = {}
