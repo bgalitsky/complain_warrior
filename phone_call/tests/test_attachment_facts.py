@@ -20,6 +20,18 @@ class AttachmentFactTests(unittest.TestCase):
             self.assertEqual(sources["complaint.reference"], "rental.txt")
             self.assertNotIn("666911878", facts.values())
 
+    def test_heading_does_not_capture_word_from_following_line(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            document = root / "budget.txt"
+            document.write_text(
+                "Rental Agreement\n"
+                "Rental Agreement Number : 350103025\n",
+                encoding="utf-8",
+            )
+            facts, _ = extract_attachment_facts({"docs": [str(document)]}, root)
+            self.assertEqual(facts["complaint.reference"], "350103025")
+
     def test_explicit_database_value_wins(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
