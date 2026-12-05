@@ -27,6 +27,35 @@ class FakeSession:
         raise RuntimeError("not found")
 
 
+class FakeJSONResponse:
+    status_code = 200
+    headers = {"content-type": "text/html"}
+
+    def __init__(self, payload=None, url=""):
+        self._payload = payload
+        self.url = url
+
+    def raise_for_status(self):
+        return None
+
+    def json(self):
+        return self._payload
+
+
+class FakeOpenAISession:
+    def post(self, url, **kwargs):
+        result = {
+            "url": "https://budget.us.abgcustomerservice.com/login",
+            "page_title": "Budget Customer Service",
+            "reason": "Official Budget customer-service case portal.",
+            "is_online_filing_portal": True,
+        }
+        return FakeJSONResponse({"output_text": __import__("json").dumps(result)})
+
+    def get(self, url, **kwargs):
+        return FakeJSONResponse(url=url)
+
+
 class ComplaintPortalTests(unittest.TestCase):
     @patch("company_complaint_portal._public_host", return_value=True)
     def test_prefers_first_party_complaint_form(self, _):
@@ -40,6 +69,24 @@ class ComplaintPortalTests(unittest.TestCase):
     def test_rejects_cross_site_links(self):
         self.assertFalse(portal._same_company_host("https://evil.test/form", "https://example.com"))
 
+    @patch.dict("os.environ", {"OPENAI_API_KEY": ""})
+    @patch("company_complaint_portal._public_host", return_value=True)
+    def test_local_crawler_remains_fallback_without_api_key(self, _):
+        result = portal.discover_complaint_portal("example.com", "Example", FakeSession())
+        self.assertEqual(result["method"], "local_crawler")
+
+    @patch.dict("os.environ", {"OPENAI_API_KEY": "test-key"})
+    @patch("company_complaint_portal._public_host", return_value=True)
+    def test_openai_can_select_verified_official_service_domain(self, _):
+        result = portal.discover_complaint_portal(
+            "https://www.budget.com", "Budget", FakeOpenAISession()
+        )
+        self.assertEqual(
+            result["url"], "https://budget.us.abgcustomerservice.com/login"
+        )
+        self.assertEqual(result["method"], "openai_web_search")
+
 
 if __name__ == "__main__":
     unittest.main()
+
