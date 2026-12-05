@@ -39,6 +39,12 @@ _SEED_PATHS = (
     "/complaints", "/complaint", "/feedback",
 )
 
+# Verified service portals may live outside the marketing site's registrable
+# domain. Keep this deliberately small; discovery handles all other companies.
+_VERIFIED_PORTALS = {
+    "budget.com": "https://budget.us.abgcustomerservice.com/login",
+}
+
 
 class _Links(HTMLParser):
     def __init__(self):
@@ -236,6 +242,16 @@ def discover_complaint_portal(company_website, company_name="", session=None):
         return {"url": "", "score": 0, "reason": "A valid company website is required."}
     if not _public_host(urlparse(root).hostname or ""):
         return {"url": "", "score": 0, "reason": "The company website is not publicly reachable."}
+    host = (urlparse(root).hostname or "").lower().lstrip("www.")
+    verified_portal = _VERIFIED_PORTALS.get(host)
+    if verified_portal:
+        return {
+            "url": verified_portal,
+            "score": 250,
+            "reason": "Verified company customer-service case portal.",
+            "page_title": "Customer Service",
+            "method": "verified_portal_registry",
+        }
     if requests is None and session is None:
         return {"url": "", "score": 0, "reason": "The requests package is unavailable."}
 
