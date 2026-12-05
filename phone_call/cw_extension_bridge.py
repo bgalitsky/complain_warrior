@@ -118,7 +118,11 @@ def selected_payload(secret, token_db=TOKEN_DB, extension_version=""):
     values = from_native(raw, contact_email)
     values = enrich_values_from_attachments(raw, values)
     payload = json.loads(build_export(row[0], values))
-    _record_extension_client(email, extension_version, token_db)
+    # Readiness telemetry is optional and must never prevent form data delivery.
+    try:
+        _record_extension_client(email, extension_version, token_db)
+    except (sqlite3.Error, OSError):
+        pass
     return payload
 
 
@@ -143,9 +147,9 @@ def register_routes(app, cookie_name, token_db=TOKEN_DB):
                 request.headers.get('X-CW-Extension-Version', ''),
             ))
         except PermissionError:
-            return jsonify({'error':'CW login expired or unavailable. Sign in again.'}), 401
+            return jsonify({'code':'LOGIN_REQUIRED', 'error':'CW login expired or unavailable. Sign in again.'}), 401
         except LookupError:
-            return jsonify({'error':'Select a complaint in CW, then click the extension again.'}), 404
+            return jsonify({'code':'NO_SELECTION', 'error':'Select a complaint in CW, then click the extension again.'}), 404
         except (sqlite3.Error, OSError, ValueError, ImportError):
-            return jsonify({'error':'Selected complaint cannot be read. Check the CW server configuration.'}), 503
+            return jsonify({'code':'BRIDGE_ERROR', 'error':'Selected complaint cannot be read. Check the CW server configuration.'}), 503
 
