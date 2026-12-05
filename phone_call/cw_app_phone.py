@@ -19,6 +19,7 @@ import streamlit.components.v1 as components
 
 from text_processor import TextProcessing
 from company_complaint_portal import discover_complaint_portal
+from cw_hosted_portal_ui import clear_hosted_inspection, render_hosted_inspection
 from complaint_manager_phone import (
     ComplaintWarriorManager,
     AUTO_SEND_POLICIES,
@@ -619,14 +620,17 @@ def _discover_company_complaint_portal(company_name: str, company_website: str) 
 
 @st.cache_data(show_spinner=False)
 def _browser_extension_bundle() -> tuple:
-    path = Path(os.environ.get(
-        "CW_EXTENSION_ZIP_PATH", "complaint-warrior-extension-0.4.1.zip"
-    ))
-    try:
-        if path.is_file() and path.stat().st_size <= 10 * 1024 * 1024:
-            return path.name, path.read_bytes()
-    except OSError:
-        pass
+    configured = os.environ.get("CW_EXTENSION_ZIP_PATH")
+    filenames = [configured] if configured else [
+        "complaint-warrior-extension-0.4.2.zip", "complaint-warrior-extension-0.4.1.zip",
+    ]
+    for filename in filenames:
+        path = Path(filename)
+        try:
+            if path.is_file() and path.stat().st_size <= 10 * 1024 * 1024:
+                return path.name, path.read_bytes()
+        except OSError:
+            continue
     return "", b""
 
 
@@ -647,7 +651,7 @@ def _browser_extension_first_use_dialog(complaint_id: str) -> None:
     extension_name, extension_bytes = _browser_extension_bundle()
     if extension_bytes:
         st.download_button(
-            "Download browser extension 0.4.1",
+            "Download browser extension",
             data=extension_bytes,
             file_name=extension_name,
             mime="application/zip",
@@ -960,10 +964,12 @@ def _require_login():
         secret = st.context.cookies.get(COOKIE_NAME)
         email = session_email(secret, TOKEN_DB)
     except (AttributeError, sqlite3.Error):
+        clear_hosted_inspection()
         st.session_state.clear()
         st.error("Sign-in is unavailable. Check the shared token database and Streamlit version.")
         st.stop()
     if not email:
+        clear_hosted_inspection()
         st.session_state.clear()
         st.title(APP_TITLE)
         st.write("Use Gmail with your existing Google account, or create a Complaint Warrior account "
@@ -978,6 +984,7 @@ def _require_login():
         st.stop()
     if st.session_state.get("authenticated_email") != email:
         # Drop drafts, uploads, selections, and cached manager on identity change.
+        clear_hosted_inspection()
         st.session_state.clear()
         st.session_state.authenticated_email = email
     return email
@@ -1070,6 +1077,7 @@ def main():
         st.success(f"Signed in as {email[3:] if managed_mail else email}")
         if st.button("Sign out"):
             revoke_session(st.context.cookies.get(COOKIE_NAME), TOKEN_DB)
+            clear_hosted_inspection()
             st.session_state.clear()
             st.rerun()
         escalation_url = os.environ.get("CW_ESCALATION_URL", "").strip()
@@ -1312,6 +1320,7 @@ def main():
                 st.session_state.delete_complaint_candidate = cid
 
         if not cid:
+            clear_hosted_inspection()
             st.info(
                 "Section 1 is initialized for a new complaint. Complete it and "
                 "click Add complaint, or select an existing complaint here."
@@ -1505,15 +1514,21 @@ def main():
                     if portal.get("method") == "openai_web_search":
                         st.caption("Portal identified with OpenAI web search and safety-checked by Complaint Warrior.")
                     if st.button("Rediscover complaint portal", key=f"rediscover_portal_{cid}"):
+                        clear_hosted_inspection()
                         st.session_state.manager.clear_complaint_portal(cid)
                         _discover_company_complaint_portal.clear()
                         st.rerun()
+                    render_hosted_inspection(
+                        cs, portal["url"], email, st.session_state.manager.complaint_db_path, _require_login,
+                    )
                 else:
+                    clear_hosted_inspection()
                     st.info(
                         portal.get("reason")
                         or "No first-party complaint form was found. You can still use email and phone."
                     )
             else:
+                clear_hosted_inspection()
                 st.caption(
                     "Save the company website above. Complaint Warrior will then look for "
                     "the company’s complaint, support, feedback, dispute, or contact form."

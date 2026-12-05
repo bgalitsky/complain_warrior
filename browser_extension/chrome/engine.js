@@ -26,7 +26,19 @@ export function parseComplaint(data) {
     values[key] = value;
   }
   if (!Object.values(values).some(v => v.trim())) throw new Error('This complaint contains no data.');
-  return {schema: SCHEMA, complaint_id: data.complaint_id, values};
+  const parsed = {schema: SCHEMA, complaint_id: data.complaint_id, values};
+  const hostedPlan = data.hosted_field_plan;
+  if (hostedPlan && typeof hostedPlan.url === 'string' && Array.isArray(hostedPlan.fields) &&
+      hostedPlan.fields.length <= 40) {
+    try {
+      const url = new URL(hostedPlan.url);
+      if (url.protocol === 'https:' && !url.username && !url.password && !url.search && !url.hash) {
+        parsed.hosted_field_plan = {url: url.href, fields: hostedPlan.fields.filter(match =>
+          match && typeof match.label === 'string' && match.label.length <= 160 && KEYS.includes(match.key))};
+      }
+    } catch { /* An unusable hosted plan is optional. */ }
+  }
+  return parsed;
 }
 const TYPES = [
   ['first_name', /\b(first name|given name|forename|nombre de pila|prenom)\b/],
@@ -92,7 +104,7 @@ function suggestion(key, confidence, reason, field, values) {
 }
 
 // Automatic mode never replaces user edits or acts on declarations/buttons.
-export function autoPlan(fields, supplied) {
+export function autoPlan(fields, supplied, hostedPlan, pageUrl) {
   const values = {...supplied};
   if ((!values['consumer.first_name'] || !values['consumer.last_name']) && values['consumer.full_name']) {
     const parts = values['consumer.full_name'].trim().split(/\s+/);
@@ -101,13 +113,29 @@ export function autoPlan(fields, supplied) {
       values['consumer.last_name'] ||= parts[1];
     }
   }
+  const hostedMatches = new Map();
+  const labelCounts = new Map();
+  if (hostedPlan && hostedPlan.url === pageUrl) {
+    for (const field of fields) {
+      const label = normalize(field.label);
+      labelCounts.set(label, (labelCounts.get(label) || 0) + 1);
+    }
+    for (const match of hostedPlan.fields) {
+      const label = normalize(match.label);
+      if (label && labelCounts.get(label) === 1) {
+        hostedMatches.set(label, hostedMatches.has(label) ? null : match.key);
+      }
+    }
+  }
   const plan = [], skipped = [];
   for (const field of fields) {
     if (field.currentValue) { skipped.push({label:field.label, reason:'Existing value preserved'}); continue; }
-    const suggestion = propose(field, values);
-    if (!suggestion) { skipped.push({label:field.label, reason:'No unambiguous stored value'}); continue; }
-    let value = suggestion.value;
-    if (suggestion.key === 'complaint.date' || suggestion.key === 'complaint.transaction_date') {
+    const hostedKey = hostedMatches.get(normalize(field.label));
+    const proposed = (hostedKey && suggestion(hostedKey, 1, 'Reviewed hosted field match', field, values))
+      || propose(field, values);
+    if (!proposed) { skipped.push({label:field.label, reason:'No unambiguous stored value'}); continue; }
+    let value = proposed.value;
+    if (proposed.key === 'complaint.date' || proposed.key === 'complaint.transaction_date') {
       const iso = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
       const fmt = (field.dateFormat || field.placeholder || '').toLowerCase();
       if (!iso) { skipped.push({label:field.label, reason:'Date format not recognised'}); continue; }

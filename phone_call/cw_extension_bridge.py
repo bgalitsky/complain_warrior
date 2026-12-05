@@ -7,6 +7,8 @@ from pathlib import Path
 from cw_auth import TOKEN_DB, is_local_account, session_email
 
 MIN_EXTENSION_VERSION = (0, 4, 1)
+HOSTED_FIELD_PLAN_VERSION = (0, 4, 2)
+HOSTED_FIELD_PLAN_TTL = 15 * 60
 
 
 def _version_tuple(value):
@@ -98,14 +100,69 @@ def activate(secret, complaint_id, source_path, token_db=TOKEN_DB):
     return email
 
 
+def _saved_portal_matches(raw, portal_url):
+    discovery = raw.get("contact_discovery") or {}
+    if not isinstance(discovery, dict):
+        return False
+    portal = discovery.get("complaint_portal") or {}
+    if not isinstance(portal, dict):
+        return False
+    website = str(raw.get("company_website") or "").strip().rstrip("/")
+    return bool(website and website == str(portal.get("company_website") or "").strip().rstrip("/")
+                and portal.get("url") == portal_url)
+
+
+def approve_hosted_field_plan(secret, complaint_id, source_path, portal_url, guide, token_db=TOKEN_DB):
+    """Make reviewed field labels available to this sign-in for a short time."""
+    email = session_email(secret, token_db)
+    if not email:
+        raise PermissionError("Sign in to Complaint Warrior again.")
+    source = str(Path(source_path).resolve())
+    if not _saved_portal_matches(_record(source, email, complaint_id), portal_url):
+        raise LookupError("The case's saved company portal changed. Inspect it again.")
+    digest = hashlib.sha256(secret.encode()).hexdigest()
+    now = time.time()
+    with sqlite3.connect(token_db) as db:
+        db.execute(
+            "CREATE TABLE IF NOT EXISTS cw_extension_hosted_plan ("
+            "session_digest TEXT PRIMARY KEY, user_email TEXT NOT NULL, "
+            "complaint_id TEXT NOT NULL, source_path TEXT NOT NULL, portal_url TEXT NOT NULL, "
+            "plan_json TEXT NOT NULL, expires_at REAL NOT NULL)"
+        )
+        db.execute("DELETE FROM cw_extension_hosted_plan WHERE expires_at<=?", (now,))
+        db.execute(
+            "INSERT OR REPLACE INTO cw_extension_hosted_plan VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (digest, email, str(complaint_id), source, portal_url,
+             json.dumps({"url": guide["form_url"], "fields": guide["fields"]}),
+             now + HOSTED_FIELD_PLAN_TTL),
+        )
+
+
+def _hosted_field_plan(db, digest, email, complaint_id, source, raw):
+    exists = db.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='cw_extension_hosted_plan'"
+    ).fetchone()
+    if not exists:
+        return None
+    plan = db.execute(
+        "SELECT portal_url, plan_json FROM cw_extension_hosted_plan "
+        "WHERE session_digest=? AND user_email=? AND complaint_id=? AND source_path=? AND expires_at>?",
+        (digest, email, complaint_id, source, time.time()),
+    ).fetchone()
+    if plan and _saved_portal_matches(raw, plan[0]):
+        return json.loads(plan[1])
+    return None
+
+
 def selected_payload(secret, token_db=TOKEN_DB, extension_version=""):
     email = session_email(secret, token_db)
     if not email:
         raise PermissionError('Sign in to CW again.')
+    digest = hashlib.sha256(secret.encode()).hexdigest()
     with sqlite3.connect(token_db) as db:
         exists = db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='cw_extension_selection'").fetchone()
         row = db.execute('SELECT complaint_id, source_path, updated_at FROM cw_extension_selection WHERE user_email=? AND session_digest=?',
-                         (email, hashlib.sha256(secret.encode()).hexdigest())).fetchone() if exists else None
+                         (email, digest)).fetchone() if exists else None
     if not row or time.time() - row[2] > 12 * 60 * 60:
         raise LookupError('Open and select your complaint in CW first.')
     raw = _record(row[1], email, row[0])
@@ -118,6 +175,11 @@ def selected_payload(secret, token_db=TOKEN_DB, extension_version=""):
     values = from_native(raw, contact_email)
     values = enrich_values_from_attachments(raw, values)
     payload = json.loads(build_export(row[0], values))
+    if _version_tuple(extension_version) >= HOSTED_FIELD_PLAN_VERSION:
+        with sqlite3.connect(token_db) as db:
+            plan = _hosted_field_plan(db, digest, email, row[0], row[1], raw)
+        if plan:
+            payload["hosted_field_plan"] = plan
     _record_extension_client(email, extension_version, token_db)
     return payload
 

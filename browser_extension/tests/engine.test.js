@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {parseComplaint, propose, SCHEMA} from '../chrome/engine.js';
+import {autoPlan, parseComplaint, propose, SCHEMA} from '../chrome/engine.js';
 const values = {'consumer.email':'a@example.com','business.email':'company@example.com',
  'consumer.state':'CA','jurisdiction.state':'Florida','business.name':'Acme',
  'consumer.full_name':'Alice','complaint.narrative':'A missing refund.',
@@ -48,5 +48,21 @@ test('import strict schema no auth material',()=>{
  assert.deepEqual(parseComplaint({schema:SCHEMA,complaint_id:'1',values}).values,values);
  for(const input of [{schema:'other'}, {schema:SCHEMA,complaint_id:'1',values:{password:'x'}},
   {schema:SCHEMA,complaint_id:'1',values:{'consumer.email':{value:'x'}}}])assert.throws(()=>parseComplaint(input));
+});
+
+test('reviewed hosted matches apply to unique blank fields on the exact form page', () => {
+  const url = 'https://support.example.com/complaints';
+  const match = {label: 'Tell us what went wrong', key: 'complaint.narrative'};
+  const guide = parseComplaint({
+    schema: SCHEMA, complaint_id: '1', values,
+    hosted_field_plan: {url, fields: [match, {label: 'Unknown', key: 'password'}]},
+  }).hosted_field_plan;
+  assert.deepEqual(guide.fields, [match]);
+  const target = field(match.label, '', {tag: 'textarea', token: 'description', currentValue: ''});
+  assert.deepEqual(autoPlan([target], values, guide, url).fields,
+    [{token: 'description', value: 'A missing refund.', overwrite: false}]);
+  assert.deepEqual(autoPlan([target], values, guide, url + '/other').fields, []);
+  assert.deepEqual(autoPlan([target, {...target, token: 'duplicate'}], values, guide, url).fields, []);
+  assert.deepEqual(autoPlan([{...target, currentValue: 'My draft'}], values, guide, url).fields, []);
 });
 

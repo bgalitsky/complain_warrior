@@ -28,7 +28,7 @@ chrome.action.onClicked.addListener(async tab=>{
     const scan=await call(tab.id,'scan');
     if(tab.url && scan.url !== tab.url)throw new Error('The tab navigated while CW was loading. Click CW again on the intended form.');
     if(!scan.fields.length)throw new CWError('UNSUPPORTED_FORM','No accessible supported form fields found. Open the form itself or move to its next page, then click CW.');
-    const plan=autoPlan(scan.fields,data.values);
+    const plan=autoPlan(scan.fields,data.values,data.hosted_field_plan,scan.url);
     if(!plan.fields.length)throw new CWError('NO_MATCHES',`Complaint ${data.complaint_id} is ready, but no blank fields could be matched. Existing values were preserved; fill unmatched fields manually.`);
     const results=plan.fields.length ? await call(tab.id,'fill',{id:scan.id,fields:plan.fields}) : [];
     const filled=results.filter(r=>r.status==='filled').length;

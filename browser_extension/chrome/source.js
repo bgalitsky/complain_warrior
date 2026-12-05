@@ -9,7 +9,7 @@ export async function payload() {
   try {
     response=await fetch(CW_ORIGIN+'/auth/extension/complaint', {
       credentials:'include', cache:'no-store', redirect:'error',
-      headers:{'X-CW-Extension':'1','X-CW-Extension-Version':'0.4.1'}, signal:AbortSignal.timeout(15000)
+      headers:{'X-CW-Extension':'1','X-CW-Extension-Version':chrome.runtime.getManifest().version}, signal:AbortSignal.timeout(15000)
     });
   } catch { throw new CWError('SERVER_UNAVAILABLE','CW server unavailable. Check your connection and try again.'); }
   if(response.status===401)throw new CWError('LOGIN_REQUIRED','CW login expired or unavailable. Sign in to CW in this browser profile, then select a complaint.');

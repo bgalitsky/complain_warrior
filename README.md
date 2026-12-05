@@ -169,6 +169,81 @@ business_contacts
 
 This table is separate from `subscribed_companies`. Discovering a contact does not make a business a subscribed company.
 
+### Hosted form inspection
+
+**Inspect form with OpenAI** appears beside the saved company portal when enabled.
+Start the inspection and approve access to the displayed website. The hosted browser
+looks for the form and proposes matches between visible labels and case fields.
+Complaint Warrior adds the case values and attachment facts locally. Review the
+matches, then select **Use these matches for autofill**. Open the inspected page in
+the same browser profile and click **CW**. Form Assistant 0.4.2 applies the reviewed
+matches to unique blank fields on that exact page for 15 minutes. You can also copy
+individual values from the review panel.
+
+OpenAI's hosted browser receives the public portal URL with its query and fragment
+removed, plus the names of the supported case fields. The inspection runs in a
+fresh browser with network access limited to the approved portal host. Sign in,
+complete CAPTCHAs and declarations, attach files, and submit in your own browser.
+Portals that hide the form behind login, require another origin, or depend on URL
+parameters may need the local Form Assistant from the start.
+
+#### Get OpenAI API access
+
+1. [Sign in to OpenAI Platform](https://platform.openai.com/signup) and select an API
+   organization you own. Add a payment method and, when prompted, prepaid credits
+   in [API billing](https://platform.openai.com/settings/organization/billing/overview).
+   [API billing is separate from ChatGPT billing](https://help.openai.com/en/articles/9039756-managing-billing-for-chatgpt-and-the-api-platform).
+2. Create or select a project and enable the desired model in its Limits settings.
+   The integration defaults to `gpt-6-astra`, the model in the hosted browser
+   example. Create a [project API key](https://platform.openai.com/api-keys) or a
+   [project service account](https://help.openai.com/en/articles/9186755-managing-projects-in-the-api-platform)
+   for deployment. Give the key `api.agents.read`, `api.agents.write`, and
+   `api.responses.write`. [Agents API quickstart](https://developers.openai.com/api/docs/guides/agents-api/quickstart).
+3. Check hosted browser access from a shell with that project key set in
+   `OPENAI_API_KEY`. This Bash example requires `curl` and `jq`. It creates an
+   empty hosted browser session and deletes it without opening a website.
+   [OpenAI-hosted computer use guide](https://developers.openai.com/api/docs/guides/agents-api/tools/computer-use).
+
+   ```bash
+   (
+     cw_browser_check_url=https://api.openai.com/v1/agents/sessions
+     cw_browser_check_response=$(curl --silent --show-error --fail-with-body "$cw_browser_check_url" \
+       -H "Authorization: Bearer $OPENAI_API_KEY" \
+       -H "OpenAI-Beta: agents=v1" -H "Content-Type: application/json" \
+       --data '{"agent":{"model":"gpt-6-astra","tools":[{"type":"computer_use"}]},"environment":{"type":"openai_hosted","desktop":{"enabled":true},"network":{"access":"disabled"}}}') || {
+         printf '%s\n' "$cw_browser_check_response" >&2
+         exit 1
+       }
+     cw_browser_check_id=$(jq -er '.id | select(type == "string" and length > 0)' <<< "$cw_browser_check_response") || exit 1
+     curl --silent --show-error --fail-with-body --request DELETE "$cw_browser_check_url/$cw_browser_check_id" \
+       -H "Authorization: Bearer $OPENAI_API_KEY" -H "OpenAI-Beta: agents=v1"
+   )
+   ```
+
+   A successful create confirms that the project key can start a hosted browser.
+   For HTTP 403, check project permissions and model access, and complete API
+   organization verification if prompted. For HTTP 429, check API credits and
+   project limits. [Organization verification](https://help.openai.com/en/articles/10910291-api-organization-verification).
+
+#### Enable it in Complaint Warrior
+
+Set `CW_HOSTED_PORTAL_ENABLED=1` in the Streamlit service environment.
+Set `CW_HOSTED_PORTAL_API_KEY` to the project secret, or reuse the service's
+`OPENAI_API_KEY` if it has the required permissions. Store the key server-side.
+To choose a different supported model, set `CW_HOSTED_PORTAL_MODEL`.
+
+Run the following command from the repo root to build the Chrome/Edge extension.
+Restart the Streamlit and Flask sign-in services after deploying this PR so they
+share the updated authenticated form bridge. Use the same token database path
+for both services.
+
+```bash
+python3 browser_extension/build_extension_zip.py phone_call/complaint-warrior-extension-0.4.2.zip
+```
+
+If Streamlit runs from another working directory, point `CW_EXTENSION_ZIP_PATH`
+at the built ZIP. See the [extension installation guide](browser_extension/INSTALL.md).
+
 ---
 
 ## Email behavior
