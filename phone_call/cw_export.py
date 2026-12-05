@@ -64,6 +64,12 @@ def from_native(raw, owner_email):
         value = next((v for v in candidates if isinstance(v, (str, int, float)) and not isinstance(v, bool) and str(v).strip()), '')
         values[key] = str(value)
     values['consumer.email'] = owner_email
+    # A short subject is still useful in a site's Description field when the
+    # original complaint body was not saved or professional rewriting failed.
+    if not values.get('complaint.narrative'):
+        subject = raw.get('subject')
+        if isinstance(subject, (str, int, float)) and not isinstance(subject, bool):
+            values['complaint.narrative'] = str(subject).strip()
     # A structured goal is usable; do not generate a remedy the user never requested.
     strategy = raw.get('strategy')
     if not values.get('complaint.requested_resolution') and isinstance(strategy, dict):
