@@ -23,7 +23,7 @@ chrome.action.onClicked.addListener(async tab=>{
     try { await chrome.scripting.executeScript({target:{tabId:tab.id},files:['page-agent.js']}); }
     catch { throw new CWError('UNSUPPORTED_FORM','This page cannot be filled. Open a regular website form and click CW there.'); }
     injected=true;
-    await call(tab.id,'report','CW: loading your selected complaint…');
+    await call(tab.id,'report','CW: loading your selected complaint and attachment facts…');
     const data=await payload();
     const scan=await call(tab.id,'scan');
     if(tab.url && scan.url !== tab.url)throw new Error('The tab navigated while CW was loading. Click CW again on the intended form.');
@@ -36,7 +36,7 @@ chrome.action.onClicked.addListener(async tab=>{
     await chrome.action.setTitle({tabId:tab.id,title:'CW: automatically fill this form'});
     await chrome.action.setBadgeText({tabId:tab.id,text:String(filled)});
     await chrome.action.setBadgeBackgroundColor({tabId:tab.id,color:'#166b42'});
-    await call(tab.id,'report',`CW filled ${filled} fields from complaint ${data.complaint_id}.\nReview and edit this website before submitting. Existing entries were preserved.\n${scan.fields.length-filled} discovered fields left unchanged; ${scan.skippedFrames} inaccessible frames. ${warnings.length ? 'Some values need checking. ' : ''}Files, declarations and Submit stay manual.`);
+    await call(tab.id,'report',`CW filled ${filled} fields from complaint ${data.complaint_id} and supported attachment facts.\nReview and edit this website before submitting. Existing entries were preserved.\n${scan.fields.length-filled} discovered fields left unchanged; ${scan.skippedFrames} inaccessible frames. ${warnings.length ? 'Some values need checking. ' : ''}Files, declarations and Submit stay manual.`);
     await chrome.storage.session.set({lastResult:`Complaint ${data.complaint_id}: ${filled} fields filled. Review the website.`});
   } catch(e) {
     const message=e.message || 'Autofill could not finish. Check the page and Settings.';
@@ -48,3 +48,4 @@ chrome.action.onClicked.addListener(async tab=>{
     else await chrome.runtime.openOptionsPage();
   } finally {busy.delete(tab.id);}
 });
+
