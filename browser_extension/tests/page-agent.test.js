@@ -55,3 +55,13 @@ test('open shadow root controls discovered and dropdown labels exclude options',
  w.document.querySelector('#host').attachShadow({mode:'open'}).innerHTML='<label>Email<input type="email"></label>';
  const s=agent.scan();assert.deepEqual(Array.from(s.fields,f=>f.label),['Email','State']);dom.window.close();
 });
+test('the status on the portal offers an explicit form matching action',()=>{
+ const {dom,w,agent}=fixture(form);
+ agent.report({message:'CW 0.4.5 filled 1 field.',matchCase:'case-1'});
+ const status=w.document.getElementById('__cw_fill_status');
+ const button=status.querySelector('button');
+ assert.match(status.textContent,/CW 0\.4\.5/);
+ assert.equal(button.textContent,'Inspect this form with OpenAI');
+ assert.equal(button.type,'button');
+ dom.window.close();
+});

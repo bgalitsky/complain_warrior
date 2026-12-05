@@ -1,4 +1,4 @@
-# Complaint Warrior Form Assistant 0.4.2
+# Complaint Warrior Form Assistant 0.4.5
 
 This extension fills supported blank fields in the current website form from the
 Complaint Warrior case selected in the same browser profile. The server may enrich
@@ -10,7 +10,7 @@ the case with a small allow-list of facts extracted from attached PDF/text docum
 2. Open `edge://extensions`.
 3. Turn on **Developer mode**.
 4. Click **Load unpacked**.
-5. Select the extracted `complaint-warrior-extension-0.4.2` folder - the folder
+5. Select the extracted `complaint-warrior-extension-0.4.5` folder - the folder
    that directly contains `manifest.json`.
 6. Open Edge's Extensions menu and pin **Complaint Warrior Form Assistant**.
 
@@ -22,7 +22,7 @@ click **Load unpacked**, and select the extracted folder containing `manifest.js
 ## Update an older unpacked version
 
 Extract this release into a new permanent folder. On the extensions page, remove the
-old Complaint Warrior extension, then load the new folder. Confirm version **0.4.2**.
+old Complaint Warrior extension, then load the new folder. Confirm version **0.4.5**.
 Using a new folder avoids a half-old, half-new extension.
 
 ## Use it
@@ -38,6 +38,14 @@ Using a new folder avoids a half-old, half-new extension.
 8. Review every value. Complete dropdowns, CAPTCHA, uploads, declarations,
    signatures, navigation, and final submission manually.
 9. Click CW again on each new form page.
+
+After signing in on the company portal, open the complaint form and click **CW**.
+Select **Inspect this form with OpenAI** in the CW message. In the Complaint Warrior
+tab, click **Match fields from my browser** and review the proposed matches. The
+model receives blank field labels and types. Your portal credentials and session
+stay in your browser. Click **Use these matches for autofill**, return to the
+original form, and click **CW** within 15 minutes. Clear any previously filled
+value you want the extension to replace.
 
 ## Attachment facts
 
