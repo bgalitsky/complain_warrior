@@ -46,7 +46,9 @@ def from_native(raw, owner_email):
         'business.postal_code': ('company_zip', 'defendant_zip'),
         'business.country': ('company_country',),
         'complaint.subject': ('subject',),
-        'complaint.narrative': ('complaint_professional', 'complaint_raw', 'claim_detail'),
+        # Third-party Description fields should preserve the complainant's own
+        # account. The professional rewrite is only a fallback.
+        'complaint.narrative': ('complaint_raw', 'complaint_professional', 'claim_detail'),
         'complaint.requested_resolution': ('requested_resolution', 'desired_resolution'),
         'complaint.amount': ('amount_text', 'amount', 'disputed_amount'),
         'complaint.transaction_date': ('transaction_date', 'purchase_date'),

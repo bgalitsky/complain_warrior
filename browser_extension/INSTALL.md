@@ -1,4 +1,4 @@
-# Complaint Warrior Form Assistant 0.4.2
+# Complaint Warrior Form Assistant 0.4.4
 
 This extension fills supported blank fields in the current website form from the
 Complaint Warrior case selected in the same browser profile. The server may enrich
@@ -10,7 +10,7 @@ the case with a small allow-list of facts extracted from attached PDF/text docum
 2. Open `edge://extensions`.
 3. Turn on **Developer mode**.
 4. Click **Load unpacked**.
-5. Select the extracted `complaint-warrior-extension-0.4.2` folder - the folder
+5. Select the extracted `complaint-warrior-extension-0.4.4` folder - the folder
    that directly contains `manifest.json`.
 6. Open Edge's Extensions menu and pin **Complaint Warrior Form Assistant**.
 
@@ -22,7 +22,7 @@ click **Load unpacked**, and select the extracted folder containing `manifest.js
 ## Update an older unpacked version
 
 Extract this release into a new permanent folder. On the extensions page, remove the
-old Complaint Warrior extension, then load the new folder. Confirm version **0.4.2**.
+old Complaint Warrior extension, then load the new folder. Confirm version **0.4.4**.
 Using a new folder avoids a half-old, half-new extension.
 
 ## Use it
@@ -39,9 +39,11 @@ Using a new folder avoids a half-old, half-new extension.
    signatures, navigation, and final submission manually.
 9. Click CW again on each new form page.
 
-If **Inspect form with OpenAI** appears in Complaint Warrior, review its field matches
-and click **Use these matches for autofill** to use them on the inspected page. On that
-page, click the pinned **CW** icon within 15 minutes using the same signed-in profile.
+Select **Inspect this form with OpenAI** in the CW message on the portal. This opens
+the case and the inspection panel in Complaint Warrior. Start the session, approve
+access to the portal, and review the field matches. Click **Use these matches for
+autofill**, return to the original form tab, and click the pinned **CW** icon within
+15 minutes. Clear any previously filled value you want the extension to replace.
 
 ## Attachment facts
 

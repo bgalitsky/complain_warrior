@@ -157,6 +157,13 @@ class HostedInspectionTests(unittest.TestCase):
         with self.assertRaises(hosted.PortalInspectionError):
             hosted._guide(json.dumps({**FORM_RESULT, "form_url": "https://other.example.com"}), PORTAL)
 
+    def test_browser_link_uses_the_current_form_only_on_the_saved_portal_origin(self):
+        portal = "https://budget.us.abgcustomerservice.com/login"
+        form = "https://budget.us.abgcustomerservice.com/createTicket"
+        self.assertEqual(hosted.portal_inspection_target(portal, form + "?reference=private#notes"), form)
+        self.assertEqual(hosted.portal_inspection_target(portal, "https://unrelated.example.com/form"), portal)
+        self.assertEqual(hosted.portal_inspection_target("", form), "")
+
 
 class HostedFieldPlanBridgeTests(unittest.TestCase):
     def test_reviewed_plan_requires_same_case_portal_and_sign_in(self):

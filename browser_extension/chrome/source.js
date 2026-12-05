@@ -1,5 +1,19 @@
 import {parseComplaint} from './engine.js';
 export const CW_ORIGIN = 'https://app.knowledge-trail.com';
+export function hostedInspectionLink(pageUrl, complaintId) {
+  if (!pageUrl || !complaintId) return '';
+  try {
+    const page = new URL(pageUrl);
+    if (page.protocol !== 'https:' || page.username || page.password || page.port) return '';
+    const target = new URL('/complaint_warrior/', CW_ORIGIN);
+    target.searchParams.set('cw_case', complaintId);
+    target.searchParams.set('cw_inspect', page.origin + page.pathname);
+    target.hash = 'cw-hosted-portal';
+    return target.href;
+  } catch {
+    return '';
+  }
+}
 export class CWError extends Error {
   constructor(code, message) { super(message); this.code=code; }
 }

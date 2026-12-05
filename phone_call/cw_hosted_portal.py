@@ -82,6 +82,11 @@ def hosted_browser_enabled():
     return os.environ.get("CW_HOSTED_PORTAL_ENABLED", "").strip().lower() in {"1", "true"}
 
 
+def hosted_browser_key():
+    return (os.environ.get("CW_HOSTED_PORTAL_API_KEY", "").strip()
+            or os.environ.get("OPENAI_API_KEY", "").strip())
+
+
 def inspection_url(url):
     """Keep the saved public page address without case-specific query/fragment data."""
     if not isinstance(url, str) or not url or len(url) > 2048:
@@ -101,6 +106,15 @@ def inspection_url(url):
 
 def _origin(url):
     return "https://" + urlsplit(url).netloc
+
+
+def portal_inspection_target(saved_url, current_url):
+    """Allow a page from the current tab on the same origin as the case's saved portal."""
+    saved = inspection_url(saved_url)
+    current = inspection_url(current_url)
+    if saved and current and _origin(current) == _origin(saved):
+        return current
+    return saved
 
 
 def _guide(text, target):
@@ -242,7 +256,7 @@ class PortalInspection:
     def start(self):
         if not hosted_browser_enabled():
             raise PortalInspectionError("Hosted form inspection is disabled.")
-        key = (os.environ.get("CW_HOSTED_PORTAL_API_KEY") or os.environ.get("OPENAI_API_KEY") or "").strip()
+        key = hosted_browser_key()
         if not key:
             raise PortalInspectionError("The hosted browser API key is missing.")
         if not _BROWSER_SLOTS.acquire(blocking=False):

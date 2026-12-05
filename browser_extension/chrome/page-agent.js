@@ -6,9 +6,12 @@
   const compact = s => String(s || '').replace(/\s+/g,' ').trim().slice(0, 600);
   const labelText = node => {
     const copy = node.cloneNode(true);
-    copy.querySelectorAll('input,select,textarea,script,style').forEach(n => n.remove());
+    copy.querySelectorAll('input,select,textarea,[contenteditable],button,script,style').forEach(n => n.remove());
     return compact(copy.textContent);
   };
+  const fieldValue = el => el.isContentEditable
+    ? String(el.innerText || el.textContent || '').replace(/\r\n/g, '\n').trim()
+    : String(el.value || '');
   function info(el) {
     const root = el.getRootNode();
     const labelled = (el.getAttribute('aria-labelledby') || '').split(/\s+/)
@@ -16,16 +19,20 @@
     // Jotform uses a parent question plus first/last/date sublabels.
     const labels = Array.from(el.labels || []).map(labelText).join(' ');
     const question = el.closest('.form-line')?.querySelector('.form-label')?.textContent || '';
-    const label = compact([question, labels, labelled, el.getAttribute('aria-label') || '']
-      .filter(Boolean).join(' ') || el.placeholder || '');
+    // Angular Material and similar component libraries frequently render the
+    // visible label as a sibling rather than associating it with the control.
+    const material = el.closest('mat-form-field,md-input-container,.mat-form-field,.mat-mdc-form-field,.form-group,.field-wrapper,.input-field');
+    const materialLabel = material?.querySelector('mat-label,.mat-form-field-label,.mat-mdc-floating-label,label,.field-label')?.textContent || '';
+    const label = compact([question, labels, labelled, el.getAttribute('aria-label') || '', materialLabel]
+      .filter(Boolean).join(' ') || el.getAttribute('placeholder') || '');
     const group = el.closest('[role=group]');
     const groupLabel = (group?.getAttribute('aria-labelledby') || '').split(/\s+/)
       .map(id => root.getElementById?.(id)?.textContent || '').join(' ');
     const section = compact(el.closest('fieldset')?.querySelector('legend')?.textContent ||
       group?.getAttribute('aria-label') || groupLabel || el.closest('form')?.getAttribute('aria-label') || '');
-    return {tag: el.tagName.toLowerCase(), type: el.type, label, section,
+    return {tag: el.isContentEditable ? 'contenteditable' : el.tagName.toLowerCase(), type: el.type || '', label, section,
       name: el.name || '', id: el.id || '', autocomplete: el.autocomplete || '',
-      maxLength: el.maxLength ?? -1, placeholder: el.placeholder || '',
+      maxLength: Number.isInteger(el.maxLength) ? el.maxLength : -1, placeholder: el.getAttribute('placeholder') || '',
       dateFormat: el.getAttribute('data-format') || '', dateSeparator: el.getAttribute('data-seperator') || '',
       options: el.tagName === 'SELECT' ? Array.from(el.options).map(o =>
         ({label: o.label, value: o.value, disabled: o.disabled || !!o.closest('optgroup')?.disabled})) : []};
@@ -59,11 +66,12 @@
     function visit(root) {
       for (const el of root.querySelectorAll('*')) {
         if (fields.length >= 150) break;
-        if (el.matches('input,textarea,select') && eligible(el)) {
+        if (el.matches('input,textarea,select,[contenteditable="true"],[contenteditable="plaintext-only"]') && eligible(el)) {
           const f = info(el), token = crypto.randomUUID();
-          refs.set(token, {el, fingerprint: JSON.stringify(f), value: el.value, document: el.ownerDocument,
+          const value = fieldValue(el);
+          refs.set(token, {el, fingerprint: JSON.stringify(f), value, document: el.ownerDocument,
             url: el.ownerDocument.URL});
-          fields.push({...f, token, currentValue: el.value.slice(0, 30000)});
+          fields.push({...f, token, currentValue: value.slice(0, 30000)});
         }
         if (el.shadowRoot) visit(el.shadowRoot);
         if (el.tagName === 'IFRAME') {
@@ -79,7 +87,7 @@
   }
   function validate(ref) {
     return ref && ref.el.ownerDocument === ref.document && ref.document.URL === ref.url &&
-      eligible(ref.el) && JSON.stringify(info(ref.el)) === ref.fingerprint && ref.el.value === ref.value;
+      eligible(ref.el) && JSON.stringify(info(ref.el)) === ref.fingerprint && fieldValue(ref.el) === ref.value;
   }
   async function fill(request) {
     checkPage();
@@ -103,13 +111,24 @@
       }
       const el = ref.el, w = el.ownerDocument.defaultView;
       try {
-        const proto = el.tagName === 'SELECT' ? w.HTMLSelectElement.prototype :
-          el.tagName === 'TEXTAREA' ? w.HTMLTextAreaElement.prototype : w.HTMLInputElement.prototype;
-        Object.getOwnPropertyDescriptor(proto, 'value').set.call(el, item.value);
+        if (el.isContentEditable) {
+          el.focus();
+          const selection = w.getSelection();
+          const range = el.ownerDocument.createRange();
+          range.selectNodeContents(el);
+          selection.removeAllRanges(); selection.addRange(range);
+          if (!el.ownerDocument.execCommand('insertText', false, item.value)) el.textContent = item.value;
+          selection.removeAllRanges();
+        } else {
+          const proto = el.tagName === 'SELECT' ? w.HTMLSelectElement.prototype :
+            el.tagName === 'TEXTAREA' ? w.HTMLTextAreaElement.prototype : w.HTMLInputElement.prototype;
+          Object.getOwnPropertyDescriptor(proto, 'value').set.call(el, item.value);
+        }
         el.dispatchEvent(new w.Event('input', {bubbles:true, composed:true}));
         el.dispatchEvent(new w.Event('change', {bubbles:true, composed:true}));
         await new Promise(resolve => setTimeout(resolve, 120));
-        const sameValue = el.value === item.value || (el.type === 'tel' &&
+        const actualValue = fieldValue(el);
+        const sameValue = actualValue === item.value || (el.type === 'tel' &&
           el.value.replace(/\D/g,'') === item.value.replace(/\D/g,'') && item.value.replace(/\D/g,'').length > 0);
         const valid = el.isConnected && sameValue;
         results.push({token:item.token, status:valid ? 'filled' : 'unverified',
@@ -123,15 +142,27 @@
     refs.clear(); snapshot = null;
     return results;
   }
-  function report(message) {
+  function report(result) {
+    const {message, inspectionLink} = typeof result === 'string' ? {message:result} : result;
     document.getElementById('__cw_fill_status')?.remove();
     const box = document.createElement('div'); box.id = '__cw_fill_status';
     box.setAttribute('role', 'status');
     box.style.cssText = 'position:fixed;right:16px;bottom:16px;z-index:2147483647;background:#12344d;color:white;padding:16px;border-radius:10px;max-width:430px;font:14px/1.5 system-ui;box-shadow:0 4px 24px #0005;white-space:pre-wrap';
     const text = document.createElement('span'); text.textContent = message;
+    box.append(text);
+    if (inspectionLink) {
+      const link = document.createElement('a');
+      link.href = inspectionLink;
+      link.target = '_blank';
+      link.rel = 'noopener noreferrer';
+      link.textContent = 'Inspect this form with OpenAI';
+      link.style.cssText = 'display:block;width:fit-content;margin-top:8px;color:#c7e9ff;text-decoration:underline';
+      box.append(link);
+    }
     const close = document.createElement('button'); close.type='button'; close.textContent='Dismiss';
     close.style.cssText='display:block;margin-top:8px;padding:5px 10px'; close.onclick=()=>box.remove();
-    box.append(text, close); document.body.append(box);
+    box.append(close); document.body.append(box);
   }
   globalThis.__cwFormAgent = {scan, fill, report};
 })();
+

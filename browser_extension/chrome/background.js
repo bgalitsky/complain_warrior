@@ -1,5 +1,5 @@
 import {autoPlan} from './engine.js';
-import {payload, CWError} from './source.js';
+import {payload, hostedInspectionLink, CWError} from './source.js';
 const busy = new Set();
 async function call(tabId, method, args=null) {
   const results=await chrome.scripting.executeScript({target:{tabId},func:async(m,a)=>{
@@ -18,6 +18,8 @@ chrome.action.onClicked.addListener(async tab=>{
   if(busy.has(tab.id))return;
   busy.add(tab.id);
   let injected=false;
+  let inspectionLink='';
+  const version=chrome.runtime.getManifest().version;
   try {
     await chrome.action.setBadgeText({tabId:tab.id,text:'…'});
     try { await chrome.scripting.executeScript({target:{tabId:tab.id},files:['page-agent.js']}); }
@@ -27,6 +29,7 @@ chrome.action.onClicked.addListener(async tab=>{
     const data=await payload();
     const scan=await call(tab.id,'scan');
     if(tab.url && scan.url !== tab.url)throw new Error('The tab navigated while CW was loading. Click CW again on the intended form.');
+    inspectionLink=hostedInspectionLink(scan.url,data.complaint_id);
     if(!scan.fields.length)throw new CWError('UNSUPPORTED_FORM','No accessible supported form fields found. Open the form itself or move to its next page, then click CW.');
     const plan=autoPlan(scan.fields,data.values,data.hosted_field_plan,scan.url);
     if(!plan.fields.length)throw new CWError('NO_MATCHES',`Complaint ${data.complaint_id} is ready, but no blank fields could be matched. Existing values were preserved; fill unmatched fields manually.`);
@@ -36,7 +39,10 @@ chrome.action.onClicked.addListener(async tab=>{
     await chrome.action.setTitle({tabId:tab.id,title:'CW: automatically fill this form'});
     await chrome.action.setBadgeText({tabId:tab.id,text:String(filled)});
     await chrome.action.setBadgeBackgroundColor({tabId:tab.id,color:'#166b42'});
-    await call(tab.id,'report',`CW filled ${filled} fields from complaint ${data.complaint_id} and supported attachment facts.\nReview and edit this website before submitting. Existing entries were preserved.\n${scan.fields.length-filled} discovered fields left unchanged; ${scan.skippedFrames} inaccessible frames. ${warnings.length ? 'Some values need checking. ' : ''}Files, declarations and Submit stay manual.`);
+    await call(tab.id,'report',{
+      message:`CW ${version} filled ${filled} fields from complaint ${data.complaint_id} and supported attachment facts.\nReview and edit this website before submitting. Existing entries were preserved.\n${scan.fields.length-filled} discovered fields left unchanged; ${scan.skippedFrames} inaccessible frames. ${warnings.length ? 'Some values need checking. ' : ''}Files, declarations and Submit stay manual.`,
+      inspectionLink,
+    });
     await chrome.storage.session.set({lastResult:`Complaint ${data.complaint_id}: ${filled} fields filled. Review the website.`});
   } catch(e) {
     const message=e.message || 'Autofill could not finish. Check the page and Settings.';
@@ -44,7 +50,7 @@ chrome.action.onClicked.addListener(async tab=>{
     await chrome.action.setBadgeBackgroundColor({tabId:tab.id,color:'#a33030'});
     await chrome.action.setTitle({tabId:tab.id,title:message});
     await chrome.storage.session.set({lastResult:message,lastCode:e.code || 'FILL_FAILED'});
-    if(injected) {try{await call(tab.id,'report','CW: '+message);}catch{}}
+    if(injected) {try{await call(tab.id,'report',{message:`CW ${version}: ${message}`,inspectionLink});}catch{}}
     else await chrome.runtime.openOptionsPage();
   } finally {busy.delete(tab.id);}
 });

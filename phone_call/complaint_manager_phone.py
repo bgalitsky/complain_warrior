@@ -1813,6 +1813,12 @@ class ComplaintWarriorManager:
         url = str(saved.get("url") or "").strip()
         if not url or not current_website or saved_website != current_website:
             return {}
+        # Old crawler results sometimes saved directories whose only purpose is
+        # listing telephone numbers. Do not perpetually reuse those stale URLs.
+        if re.search(r"(?:worldwide[-_/ ]*)?(?:telephone|phone)[-_/ ]*(?:numbers?|directory)", url, re.I):
+            cs.contact_discovery.pop("complaint_portal", None)
+            self._save(cs)
+            return {}
         return dict(saved)
 
     def save_complaint_portal(self, complaint_id: str, portal: Dict[str, Any]) -> Dict[str, Any]:
@@ -3130,4 +3136,5 @@ class ComplaintWarriorManager:
 
         self._save(cs)
         return reply
+
 

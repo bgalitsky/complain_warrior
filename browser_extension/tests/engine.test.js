@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {autoPlan, parseComplaint, propose, SCHEMA} from '../chrome/engine.js';
+import {hostedInspectionLink} from '../chrome/source.js';
 const values = {'consumer.email':'a@example.com','business.email':'company@example.com',
  'consumer.state':'CA','jurisdiction.state':'Florida','business.name':'Acme',
  'consumer.full_name':'Alice','complaint.narrative':'A missing refund.',
@@ -64,5 +65,15 @@ test('reviewed hosted matches apply to unique blank fields on the exact form pag
   assert.deepEqual(autoPlan([target], values, guide, url + '/other').fields, []);
   assert.deepEqual(autoPlan([target, {...target, token: 'duplicate'}], values, guide, url).fields, []);
   assert.deepEqual(autoPlan([{...target, currentValue: 'My draft'}], values, guide, url).fields, []);
+});
+
+test('cloud inspection link carries the portal path and case ID to Complaint Warrior', () => {
+  const form = 'https://budget.us.abgcustomerservice.com/createTicket';
+  const link = new URL(hostedInspectionLink(form + '?reference=private#personal', 'case-1'));
+  assert.equal(link.origin, 'https://app.knowledge-trail.com');
+  assert.equal(link.pathname, '/complaint_warrior/');
+  assert.deepEqual(Object.fromEntries(link.searchParams), {cw_case:'case-1', cw_inspect:form});
+  assert.equal(link.hash, '#cw-hosted-portal');
+  assert.equal(hostedInspectionLink('https://user:password@example.com/form', 'case-1'), '');
 });
 

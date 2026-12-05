@@ -19,7 +19,9 @@ import streamlit.components.v1 as components
 
 from text_processor import TextProcessing
 from company_complaint_portal import discover_complaint_portal
-from cw_hosted_portal_ui import clear_hosted_inspection, render_hosted_inspection
+from cw_hosted_portal_ui import (
+    clear_hosted_inspection, consume_hosted_inspection_link, render_hosted_inspection,
+)
 from complaint_manager_phone import (
     ComplaintWarriorManager,
     AUTO_SEND_POLICIES,
@@ -223,6 +225,12 @@ def _section_anchor(target: str) -> None:
         return
     notice = st.session_state.get("case_assistant_nav_notice") or "Assistant navigation"
     st.info(f"**Assistant navigation:** {notice}")
+    _scroll_to_anchor(anchor)
+    st.session_state.case_assistant_pending_scroll = None
+    st.session_state.case_assistant_nav_notice = ""
+
+
+def _scroll_to_anchor(anchor: str) -> None:
     anchor_json = json.dumps(anchor)
     components.html(
         f"""
@@ -245,8 +253,6 @@ def _section_anchor(target: str) -> None:
         height=0,
         width=0,
     )
-    st.session_state.case_assistant_pending_scroll = None
-    st.session_state.case_assistant_nav_notice = ""
 
 
 def _render_assistant_action(action: dict, message_index: int, action_index: int) -> None:
@@ -622,7 +628,9 @@ def _discover_company_complaint_portal(company_name: str, company_website: str) 
 def _browser_extension_bundle() -> tuple:
     configured = os.environ.get("CW_EXTENSION_ZIP_PATH")
     filenames = [configured] if configured else [
-        "complaint-warrior-extension-0.4.2.zip", "complaint-warrior-extension-0.4.1.zip",
+        "complaint-warrior-extension-0.4.4.zip", "complaint-warrior-extension-0.4.3.zip",
+        "complaint-warrior-extension-0.4.2.zip",
+        "complaint-warrior-extension-0.4.1.zip",
     ]
     for filename in filenames:
         path = Path(filename)
@@ -1118,6 +1126,11 @@ def main():
     # so section 1 immediately loads the newly selected complaint.
     complaints = st.session_state.manager.list_complaints()
     complaint_by_id = {c.complaint_id: c for c in complaints}
+    inspection_case = consume_hosted_inspection_link(complaint_by_id)
+    if inspection_case:
+        st.session_state.selected_complaint_id = inspection_case.complaint_id
+        st.session_state.selected_thread_id = next(iter(inspection_case.threads), None)
+        st.session_state.initial_demand_selection_seen = None
     selected_id = st.session_state.get("selected_complaint_id")
     if complaints and selected_id not in complaint_by_id:
         if st.session_state.get("initial_demand_mode") != "new":
@@ -1428,6 +1441,7 @@ def main():
 
         _section_anchor("business_contacts")
         st.markdown("#### Business contact")
+        portal = {}
         try:
             _sync_selected_contact_fields(cs)
             contact_keys = _selected_contact_keys(cid)
@@ -1518,23 +1532,25 @@ def main():
                         st.session_state.manager.clear_complaint_portal(cid)
                         _discover_company_complaint_portal.clear()
                         st.rerun()
-                    render_hosted_inspection(
-                        cs, portal["url"], email, st.session_state.manager.complaint_db_path, _require_login,
-                    )
                 else:
-                    clear_hosted_inspection()
                     st.info(
                         portal.get("reason")
                         or "No first-party complaint form was found. You can still use email and phone."
                     )
             else:
-                clear_hosted_inspection()
                 st.caption(
                     "Save the company website above. Complaint Warrior will then look for "
                     "the company’s complaint, support, feedback, dispute, or contact form."
                 )
         except Exception as e:
             st.caption(f"Business contact status unavailable: {e}")
+        st.markdown('<div id="cw-hosted-portal"></div>', unsafe_allow_html=True)
+        if inspection_case and inspection_case.complaint_id == cid:
+            _scroll_to_anchor("cw-hosted-portal")
+        render_hosted_inspection(
+            cs, (portal or {}).get("url", ""), email,
+            st.session_state.manager.complaint_db_path, _require_login,
+        )
 
         _section_anchor("module_status")
         st.markdown("#### Module resolution status")
