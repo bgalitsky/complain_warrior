@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import ipaddress
+import json
+import os
 import re
 import socket
 from html.parser import HTMLParser
@@ -15,6 +17,12 @@ except Exception:  # pragma: no cover
 MAX_PAGES = 6
 MAX_BYTES = 750_000
 TIMEOUT_SECONDS = 10
+OPENAI_RESPONSES_URL = os.environ.get(
+    "CW_OPENAI_RESPONSES_URL", "https://api.openai.com/v1/responses"
+).strip()
+PORTAL_DISCOVERY_MODEL = os.environ.get(
+    "CW_PORTAL_DISCOVERY_MODEL", "gpt-6.2-astra"
+).strip()
 
 _POSITIVE = {
     "complaint": 120, "complaints": 120, "file a complaint": 150,
@@ -130,12 +138,99 @@ def _fetch(session, url):
     return final_url, bytes(raw[:MAX_BYTES]).decode(response.encoding or "utf-8", "replace")
 
 
-def discover_complaint_portal(company_website, session=None):
+def _response_text(payload):
+    if isinstance(payload.get("output_text"), str):
+        return payload["output_text"]
+    chunks = []
+    for item in payload.get("output") or []:
+        for content in item.get("content") or []:
+            if content.get("type") == "output_text" and content.get("text"):
+                chunks.append(content["text"])
+    return "\n".join(chunks)
+
+
+def _validate_public_destination(url, session):
+    """Follow redirects one at a time so every destination is SSRF-checked."""
+    current = _normalize_url(url)
+    for _ in range(6):
+        if not current or not _public_host(urlparse(current).hostname or ""):
+            return ""
+        try:
+            response = session.get(
+                current, timeout=TIMEOUT_SECONDS, allow_redirects=False,
+                headers={"User-Agent": "ComplaintWarrior/1.0"}, stream=True,
+            )
+        except Exception:
+            return ""
+        if response.status_code in {301, 302, 303, 307, 308}:
+            current = _normalize_url(urljoin(current, response.headers.get("location", "")))
+            continue
+        if response.status_code >= 400:
+            return ""
+        return _normalize_url(getattr(response, "url", "") or current)
+    return ""
+
+
+def _openai_portal(company_name, company_website, session):
+    api_key = os.environ.get("OPENAI_API_KEY", "").strip()
+    if not api_key:
+        return None
+    schema = {
+        "type": "object",
+        "properties": {
+            "url": {"type": "string"},
+            "page_title": {"type": "string"},
+            "reason": {"type": "string"},
+            "is_online_filing_portal": {"type": "boolean"},
+        },
+        "required": ["url", "page_title", "reason", "is_online_filing_portal"],
+        "additionalProperties": False,
+    }
+    prompt = f"""Find the official online customer complaint or customer-service case portal for this company.
+
+Company: {company_name or '[not supplied]'}
+Known official website: {company_website}
+
+Return the page where a customer can actually start or manage a written complaint/service case. Prefer an online form or case login even when it is on an official service-provider domain different from the marketing website. Do not return a page whose main purpose is phone numbers, store locations, FAQs, general corporate information, privacy terms, or social media. Verify the relationship to the company through web search. If no such portal can be verified, return an empty URL and set is_online_filing_portal to false."""
+    response = session.post(
+        OPENAI_RESPONSES_URL,
+        headers={"Authorization": "Bearer " + api_key, "Content-Type": "application/json"},
+        json={
+            "model": PORTAL_DISCOVERY_MODEL,
+            "tools": [{"type": "web_search"}],
+            "input": prompt,
+            "text": {"format": {
+                "type": "json_schema", "name": "company_complaint_portal",
+                "strict": True, "schema": schema,
+            }},
+        },
+        timeout=45,
+    )
+    response.raise_for_status()
+    result = json.loads(_response_text(response.json()))
+    if not result.get("is_online_filing_portal") or not result.get("url"):
+        return {"url": "", "score": 0, "reason": result.get("reason") or "No online filing portal was verified.", "method": "openai_web_search"}
+    verified = _validate_public_destination(result["url"], session)
+    if not verified:
+        return {"url": "", "score": 0, "reason": "OpenAI found a possible portal, but Complaint Warrior could not safely verify that URL.", "method": "openai_web_search"}
+    return {
+        "url": verified, "score": 200,
+        "reason": result.get("reason") or "Official online complaint portal found by OpenAI web search.",
+        "page_title": result.get("page_title") or "",
+        "method": "openai_web_search",
+    }
+
+
+def discover_complaint_portal(company_website, company_name="", session=None):
     """Return the strongest first-party complaint/contact URL and evidence.
 
     Discovery never submits a form. The result is deliberately restricted to the
     company's host (or its subdomains), and private/local network addresses are blocked.
     """
+    # Preserve the original positional ``session`` argument used by tests and
+    # any external callers from the first portal-discovery release.
+    if session is None and company_name and not isinstance(company_name, str):
+        session, company_name = company_name, ""
     root = _normalize_url(company_website)
     if not root:
         return {"url": "", "score": 0, "reason": "A valid company website is required."}
@@ -145,6 +240,14 @@ def discover_complaint_portal(company_website, session=None):
         return {"url": "", "score": 0, "reason": "The requests package is unavailable."}
 
     client = session or requests.Session()
+    try:
+        ai_result = _openai_portal(company_name, root, client)
+        if ai_result is not None:
+            return ai_result
+    except Exception:
+        # A missing/invalid key, unavailable model, or search outage must not remove
+        # the previous local discovery path.
+        pass
     candidates = {}
     queue = [root] + [urljoin(root, path) for path in _SEED_PATHS]
     visited = set()
@@ -193,4 +296,6 @@ def discover_complaint_portal(company_website, session=None):
         "score": score,
         "reason": "First-party complaint/customer-service page discovered from the company website.",
         "checked_pages": len(visited),
+        "method": "local_crawler",
     }
+
