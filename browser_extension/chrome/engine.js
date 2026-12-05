@@ -6,7 +6,8 @@ export const KEYS = [
   'business.name','business.email','business.phone','business.website','business.street','business.city','business.state',
   'business.postal_code','business.country','complaint.subject','complaint.narrative',
   'complaint.requested_resolution','complaint.amount','complaint.transaction_date',
-  'complaint.reference','complaint.date','jurisdiction.country','jurisdiction.state'
+  'complaint.reference','complaint.profile_number','complaint.vehicle_registration',
+  'complaint.date','jurisdiction.country','jurisdiction.state'
 ];
 export function normalize(s) {
   return String(s || '').replace(/([a-z])([A-Z])/g,'$1 $2')
@@ -52,12 +53,14 @@ export function propose(field, values) {
   // Unrecognised labels remain manual. A number input is not necessarily an amount.
   const cases = [
     ['complaint.requested_resolution', /\b(desired outcome|requested resolution|resolution sought|resolution.*seeking|what.*want|remedy|remedies|resolucion|solucion|reparation)\b/],
-    ['complaint.narrative', /\b(complaint details|complaint description|describe.*(complaint|problem|incident|issue)|what happened|narrative|details of.*complaint|descripcion.*(queja|reclamacion)|description.*(plainte|probleme))\b/],
+    ['complaint.narrative', /\b(description|complaint details|complaint description|describe.*(complaint|problem|incident|issue)|what happened|narrative|details of.*complaint|descripcion.*(queja|reclamacion)|description.*(plainte|probleme))\b/],
     ['complaint.subject', /\b(subject|complaint title|nature of.*complaint|asunto|objet)\b/],
     ['complaint.amount', /\b(amount (claimed|paid|disputed)|disputed amount|claim amount|purchase price|importe|montant)\b/],
     ['complaint.date', /\b(date of complaint|complaint date)\b/],
     ['complaint.transaction_date', /\b(transaction date|purchase date|date of purchase|fecha de compra)\b/],
-    ['complaint.reference', /\b(order invoice number|invoice number|order number|booking reference|transaction reference|numero de pedido)\b/]
+    ['complaint.reference', /\b(rental agreement number|rental agreement no|RA number|order invoice number|invoice number|order number|booking reference|reservation number|transaction reference|numero de pedido)\b/],
+    ['complaint.profile_number', /\b(profile number|customer profile number)\b/],
+    ['complaint.vehicle_registration', /\b(vehicle registration|registration number|vehicle reg)\b/]
   ];
   for (const [key, pattern] of cases) if (pattern.test(label)) return suggestion(key, .95, 'Field label', field, values);
   const roleBusiness = BUSINESS.test(label) || (!CONSUMER.test(label) && BUSINESS.test(context));
@@ -123,3 +126,4 @@ export function autoPlan(fields, supplied) {
   }
   return {fields:plan, skipped};
 }
+
