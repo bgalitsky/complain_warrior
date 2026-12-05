@@ -76,6 +76,7 @@ class ComplaintPortalTests(unittest.TestCase):
         self.assertEqual(result["method"], "local_crawler")
 
     @patch.dict("os.environ", {"OPENAI_API_KEY": "test-key"})
+    @patch.dict("company_complaint_portal._VERIFIED_PORTALS", {}, clear=True)
     @patch("company_complaint_portal._public_host", return_value=True)
     def test_openai_can_select_verified_official_service_domain(self, _):
         result = portal.discover_complaint_portal(
@@ -85,6 +86,16 @@ class ComplaintPortalTests(unittest.TestCase):
             result["url"], "https://budget.us.abgcustomerservice.com/login"
         )
         self.assertEqual(result["method"], "openai_web_search")
+
+    @patch("company_complaint_portal._public_host", return_value=True)
+    def test_budget_uses_verified_case_portal_not_phone_directory(self, _):
+        result = portal.discover_complaint_portal(
+            "https://www.budget.com", "Budget", FakeSession()
+        )
+        self.assertEqual(
+            result["url"], "https://budget.us.abgcustomerservice.com/login"
+        )
+        self.assertEqual(result["method"], "verified_portal_registry")
 
 
 if __name__ == "__main__":
