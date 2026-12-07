@@ -55,3 +55,55 @@ test('open shadow root controls discovered and dropdown labels exclude options',
  w.document.querySelector('#host').attachShadow({mode:'open'}).innerHTML='<label>Email<input type="email"></label>';
  const s=agent.scan();assert.deepEqual(Array.from(s.fields,f=>f.label),['Email','State']);dom.window.close();
 });
+test('the status on the portal offers an explicit form matching action',()=>{
+ const {dom,w,agent}=fixture(form);
+ agent.report({message:'CW 0.4.5 filled 1 field.',matchCase:'case-1'});
+ const status=w.document.getElementById('__cw_fill_status');
+ const button=status.querySelector('button');
+ assert.match(status.textContent,/CW 0\.4\.5/);
+ assert.equal(button.textContent,'Inspect this form with OpenAI');
+ assert.equal(button.type,'button');
+ dom.window.close();
+});
+
+test('only an unambiguous navigation step can use Proceed', () => {
+ const {dom,w,agent}=fixture('<main><h1>Customer service</h1><button type="button">Proceed</button></main>');
+ const button=w.document.querySelector('button');
+ let clicks=0;
+ button.addEventListener('click',()=>clicks++);
+ const scan=agent.scan();
+ assert.ok(scan.proceedKey);
+ assert.equal(agent.proceed(scan.id),true);
+ assert.equal(agent.proceed(scan.id),false);
+ assert.equal(clicks,1);
+ dom.window.close();
+});
+
+test('Proceed stays manual near authentication, form controls, or a submission', () => {
+ for (const body of [
+   '<form><button>Proceed</button></form>',
+   '<form id="form"></form><button form="form" type="button">Proceed</button>',
+   '<button type="submit">Proceed</button>',
+   '<button type="button">Proceed</button><button type="button">Cancel</button>',
+   '<input type="password"><button type="button">Proceed</button>',
+   '<label>Description<textarea></textarea></label><button type="button">Proceed</button>',
+   '<p>Review and submit your complaint.</p><button type="button">Proceed</button>',
+   '<button type="button" onclick="submitTicket()">Proceed</button>',
+   '<a href="https://another.example/next">Proceed</a>',
+ ]) {
+   const {dom,agent}=fixture(`<main>${body}</main>`);
+   const scan=agent.scan({blockAuthentication:true});
+   assert.equal(scan.proceedKey,'',body);
+   assert.equal(agent.proceed(scan.id),false,body);
+   dom.window.close();
+ }
+});
+
+test('Proceed rechecks the live page before clicking', () => {
+ const {dom,w,agent}=fixture('<main><button type="button">Proceed</button></main>');
+ const scan=agent.scan();
+ assert.ok(scan.proceedKey);
+ w.document.querySelector('main').insertAdjacentHTML('beforeend','<button type="button">Back</button>');
+ assert.equal(agent.proceed(scan.id),false);
+ dom.window.close();
+});

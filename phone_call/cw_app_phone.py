@@ -19,6 +19,9 @@ import streamlit.components.v1 as components
 
 from text_processor import TextProcessing
 from company_complaint_portal import discover_complaint_portal
+from cw_hosted_portal_ui import (
+    clear_hosted_inspection, consume_hosted_inspection_link, render_hosted_inspection,
+)
 from complaint_manager_phone import (
     ComplaintWarriorManager,
     AUTO_SEND_POLICIES,
@@ -222,6 +225,12 @@ def _section_anchor(target: str) -> None:
         return
     notice = st.session_state.get("case_assistant_nav_notice") or "Assistant navigation"
     st.info(f"**Assistant navigation:** {notice}")
+    _scroll_to_anchor(anchor)
+    st.session_state.case_assistant_pending_scroll = None
+    st.session_state.case_assistant_nav_notice = ""
+
+
+def _scroll_to_anchor(anchor: str) -> None:
     anchor_json = json.dumps(anchor)
     components.html(
         f"""
@@ -244,8 +253,6 @@ def _section_anchor(target: str) -> None:
         height=0,
         width=0,
     )
-    st.session_state.case_assistant_pending_scroll = None
-    st.session_state.case_assistant_nav_notice = ""
 
 
 def _render_assistant_action(action: dict, message_index: int, action_index: int) -> None:
@@ -619,14 +626,21 @@ def _discover_company_complaint_portal(company_name: str, company_website: str) 
 
 @st.cache_data(show_spinner=False)
 def _browser_extension_bundle() -> tuple:
-    path = Path(os.environ.get(
-        "CW_EXTENSION_ZIP_PATH", "complaint-warrior-extension-0.4.1.zip"
-    ))
-    try:
-        if path.is_file() and path.stat().st_size <= 10 * 1024 * 1024:
-            return path.name, path.read_bytes()
-    except OSError:
-        pass
+    configured = os.environ.get("CW_EXTENSION_ZIP_PATH")
+    filenames = [configured] if configured else [
+        "complaint-warrior-extension-0.4.6.zip", "complaint-warrior-extension-0.4.5.zip",
+        "complaint-warrior-extension-0.4.4.zip",
+        "complaint-warrior-extension-0.4.3.zip",
+        "complaint-warrior-extension-0.4.2.zip",
+        "complaint-warrior-extension-0.4.1.zip",
+    ]
+    for filename in filenames:
+        path = Path(filename)
+        try:
+            if path.is_file() and path.stat().st_size <= 10 * 1024 * 1024:
+                return path.name, path.read_bytes()
+        except OSError:
+            continue
     return "", b""
 
 
@@ -647,7 +661,7 @@ def _browser_extension_first_use_dialog(complaint_id: str) -> None:
     extension_name, extension_bytes = _browser_extension_bundle()
     if extension_bytes:
         st.download_button(
-            "Download browser extension 0.4.1",
+            "Download browser extension",
             data=extension_bytes,
             file_name=extension_name,
             mime="application/zip",
@@ -960,10 +974,12 @@ def _require_login():
         secret = st.context.cookies.get(COOKIE_NAME)
         email = session_email(secret, TOKEN_DB)
     except (AttributeError, sqlite3.Error):
+        clear_hosted_inspection()
         st.session_state.clear()
         st.error("Sign-in is unavailable. Check the shared token database and Streamlit version.")
         st.stop()
     if not email:
+        clear_hosted_inspection()
         st.session_state.clear()
         st.title(APP_TITLE)
         st.write("Use Gmail with your existing Google account, or create a Complaint Warrior account "
@@ -978,6 +994,7 @@ def _require_login():
         st.stop()
     if st.session_state.get("authenticated_email") != email:
         # Drop drafts, uploads, selections, and cached manager on identity change.
+        clear_hosted_inspection()
         st.session_state.clear()
         st.session_state.authenticated_email = email
     return email
@@ -1070,6 +1087,7 @@ def main():
         st.success(f"Signed in as {email[3:] if managed_mail else email}")
         if st.button("Sign out"):
             revoke_session(st.context.cookies.get(COOKIE_NAME), TOKEN_DB)
+            clear_hosted_inspection()
             st.session_state.clear()
             st.rerun()
         escalation_url = os.environ.get("CW_ESCALATION_URL", "").strip()
@@ -1110,6 +1128,11 @@ def main():
     # so section 1 immediately loads the newly selected complaint.
     complaints = st.session_state.manager.list_complaints()
     complaint_by_id = {c.complaint_id: c for c in complaints}
+    inspection_case = consume_hosted_inspection_link(complaint_by_id)
+    if inspection_case:
+        st.session_state.selected_complaint_id = inspection_case.complaint_id
+        st.session_state.selected_thread_id = next(iter(inspection_case.threads), None)
+        st.session_state.initial_demand_selection_seen = None
     selected_id = st.session_state.get("selected_complaint_id")
     if complaints and selected_id not in complaint_by_id:
         if st.session_state.get("initial_demand_mode") != "new":
@@ -1312,6 +1335,7 @@ def main():
                 st.session_state.delete_complaint_candidate = cid
 
         if not cid:
+            clear_hosted_inspection()
             st.info(
                 "Section 1 is initialized for a new complaint. Complete it and "
                 "click Add complaint, or select an existing complaint here."
@@ -1419,6 +1443,7 @@ def main():
 
         _section_anchor("business_contacts")
         st.markdown("#### Business contact")
+        portal = {}
         try:
             _sync_selected_contact_fields(cs)
             contact_keys = _selected_contact_keys(cid)
@@ -1505,6 +1530,7 @@ def main():
                     if portal.get("method") == "openai_web_search":
                         st.caption("Portal identified with OpenAI web search and safety-checked by Complaint Warrior.")
                     if st.button("Rediscover complaint portal", key=f"rediscover_portal_{cid}"):
+                        clear_hosted_inspection()
                         st.session_state.manager.clear_complaint_portal(cid)
                         _discover_company_complaint_portal.clear()
                         st.rerun()
@@ -1520,6 +1546,13 @@ def main():
                 )
         except Exception as e:
             st.caption(f"Business contact status unavailable: {e}")
+        st.markdown('<div id="cw-hosted-portal"></div>', unsafe_allow_html=True)
+        if inspection_case and inspection_case.complaint_id == cid:
+            _scroll_to_anchor("cw-hosted-portal")
+        render_hosted_inspection(
+            cs, (portal or {}).get("url", ""), email,
+            st.session_state.manager.complaint_db_path, _require_login,
+        )
 
         _section_anchor("module_status")
         st.markdown("#### Module resolution status")
