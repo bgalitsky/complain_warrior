@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Complaint Warrior Form Assistant",
-  "version": "0.4.5",
+  "version": "0.4.6",
   "description": "Fill supported fields from the selected CW complaint and its attached documents. Review before submitting.",
   "minimum_chrome_version": "110",
   "permissions": [

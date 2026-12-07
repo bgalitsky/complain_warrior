@@ -175,7 +175,7 @@ def _active_selection(secret, token_db):
     return email, digest, row[0], row[1]
 
 
-def store_form_scan(secret, data, token_db=TOKEN_DB):
+def _validate_form_scan(secret, data, token_db):
     from cw_hosted_portal import LOCAL_FIELD_KINDS, MAX_FIELDS, inspection_url, portal_inspection_target, portal_login_url
 
     email, digest, case_id, source = _active_selection(secret, token_db)
@@ -197,6 +197,23 @@ def store_form_scan(secret, data, token_db=TOKEN_DB):
             raise ValueError("The browser sent an unsupported field description.")
     if session_email(secret, token_db) != email:
         raise PermissionError("Sign in to Complaint Warrior again.")
+    return email, digest, case_id, source, saved_url, form_url, fields
+
+
+def match_form_scan(secret, data, token_db=TOKEN_DB):
+    from cw_hosted_portal import match_local_form
+
+    email, digest, case_id, source, portal_url, form_url, fields = _validate_form_scan(secret, data, token_db)
+    result = match_local_form(form_url, fields, timeout=(4, 24))
+    if _active_selection(secret, token_db) != (email, digest, case_id, source):
+        raise LookupError("The selected complaint changed. Click CW on the intended portal.")
+    if not _saved_portal_matches(_record(source, email, case_id), portal_url):
+        raise LookupError("The saved company portal changed. Click CW on the intended portal.")
+    return result
+
+
+def store_form_scan(secret, data, token_db=TOKEN_DB):
+    email, digest, case_id, source, saved_url, form_url, fields = _validate_form_scan(secret, data, token_db)
     scan_id = secrets.token_urlsafe(18)
     now = time.time()
     with sqlite3.connect(token_db) as db:
@@ -248,6 +265,12 @@ def selected_payload(secret, token_db=TOKEN_DB, extension_version=""):
     values = from_native(raw, contact_email)
     values = enrich_values_from_attachments(raw, values)
     payload = json.loads(build_export(case_id, values))
+    saved_url = _saved_portal_url(raw)
+    if saved_url:
+        from cw_hosted_portal import inspection_url
+
+        if portal_url := inspection_url(saved_url):
+            payload["portal_url"] = portal_url
     if _version_tuple(extension_version) >= HOSTED_FIELD_PLAN_VERSION:
         with sqlite3.connect(token_db) as db:
             plan = _hosted_field_plan(db, digest, email, case_id, source, raw)
@@ -289,7 +312,10 @@ def register_routes(app, cookie_name, token_db=TOKEN_DB):
             return jsonify({'code':'BRIDGE_ERROR', 'error':'Selected complaint cannot be read. Check the CW server configuration.'}), 503
 
     @app.post('/auth/extension/form-scan')
+    @app.post('/auth/extension/form-match')
     def extension_form_scan():
+        from cw_hosted_portal import PortalInspectionError
+
         if request.headers.get('X-CW-Extension') != '1' or request.mimetype != 'application/json':
             return jsonify({'error': 'Use the CW extension.'}), 403
         body = request.stream.read(MAX_FORM_SCAN_BYTES + 1)
@@ -300,11 +326,18 @@ def register_routes(app, cookie_name, token_db=TOKEN_DB):
         except ValueError:
             return jsonify({'error': 'The form description is invalid.'}), 400
         try:
-            return jsonify(store_form_scan(request.cookies.get(cookie_name), data, token_db))
+            secret = request.cookies.get(cookie_name)
+            if request.path.endswith('/form-match'):
+                return jsonify(match_form_scan(secret, data, token_db))
+            return jsonify(store_form_scan(secret, data, token_db))
         except PermissionError:
             return jsonify({'error': 'Sign in to Complaint Warrior again.'}), 401
-        except (ValueError, LookupError) as exc:
+        except LookupError as exc:
+            return jsonify({'code': 'CASE_CHANGED', 'error': str(exc)}), 422
+        except ValueError as exc:
             return jsonify({'error': str(exc)}), 422
+        except PortalInspectionError as exc:
+            return jsonify({'error': str(exc)}), 503
         except (sqlite3.Error, OSError):
             return jsonify({'error': 'Complaint Warrior could not save the form description.'}), 503
 

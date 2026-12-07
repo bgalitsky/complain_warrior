@@ -1,4 +1,4 @@
-// Local matching only: no site text or complaint data is sent to an AI service.
+// Combine case values with field matches in the extension.
 export const SCHEMA = 'cw.form-assistant.v1';
 export const KEYS = [
   'consumer.full_name','consumer.first_name','consumer.last_name','consumer.email','consumer.phone',
@@ -27,6 +27,7 @@ export function parseComplaint(data) {
   }
   if (!Object.values(values).some(v => v.trim())) throw new Error('This complaint contains no data.');
   const parsed = {schema: SCHEMA, complaint_id: data.complaint_id, values};
+  if (typeof data.portal_url === 'string') parsed.portal_url = data.portal_url;
   const hostedPlan = data.hosted_field_plan;
   if (hostedPlan && typeof hostedPlan.url === 'string' && Array.isArray(hostedPlan.fields) &&
       hostedPlan.fields.length <= 40) {

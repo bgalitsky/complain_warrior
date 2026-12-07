@@ -65,3 +65,45 @@ test('the status on the portal offers an explicit form matching action',()=>{
  assert.equal(button.type,'button');
  dom.window.close();
 });
+
+test('only an unambiguous navigation step can use Proceed', () => {
+ const {dom,w,agent}=fixture('<main><h1>Customer service</h1><button type="button">Proceed</button></main>');
+ const button=w.document.querySelector('button');
+ let clicks=0;
+ button.addEventListener('click',()=>clicks++);
+ const scan=agent.scan();
+ assert.ok(scan.proceedKey);
+ assert.equal(agent.proceed(scan.id),true);
+ assert.equal(agent.proceed(scan.id),false);
+ assert.equal(clicks,1);
+ dom.window.close();
+});
+
+test('Proceed stays manual near authentication, form controls, or a submission', () => {
+ for (const body of [
+   '<form><button>Proceed</button></form>',
+   '<form id="form"></form><button form="form" type="button">Proceed</button>',
+   '<button type="submit">Proceed</button>',
+   '<button type="button">Proceed</button><button type="button">Cancel</button>',
+   '<input type="password"><button type="button">Proceed</button>',
+   '<label>Description<textarea></textarea></label><button type="button">Proceed</button>',
+   '<p>Review and submit your complaint.</p><button type="button">Proceed</button>',
+   '<button type="button" onclick="submitTicket()">Proceed</button>',
+   '<a href="https://another.example/next">Proceed</a>',
+ ]) {
+   const {dom,agent}=fixture(`<main>${body}</main>`);
+   const scan=agent.scan({blockAuthentication:true});
+   assert.equal(scan.proceedKey,'',body);
+   assert.equal(agent.proceed(scan.id),false,body);
+   dom.window.close();
+ }
+});
+
+test('Proceed rechecks the live page before clicking', () => {
+ const {dom,w,agent}=fixture('<main><button type="button">Proceed</button></main>');
+ const scan=agent.scan();
+ assert.ok(scan.proceedKey);
+ w.document.querySelector('main').insertAdjacentHTML('beforeend','<button type="button">Back</button>');
+ assert.equal(agent.proceed(scan.id),false);
+ dom.window.close();
+});

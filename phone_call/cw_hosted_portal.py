@@ -126,7 +126,7 @@ def portal_login_url(url):
                           urlsplit(inspection_url(url)).path, re.IGNORECASE))
 
 
-def match_local_form(form_url, fields):
+def match_local_form(form_url, fields, *, timeout=(5, 40)):
     """Send only field labels and control types to OpenAI, then resolve indices locally."""
     key = hosted_browser_key()
     if not hosted_browser_enabled() or not key:
@@ -161,7 +161,7 @@ def match_local_form(form_url, fields):
                 "max_output_tokens": 4000,
                 "store": False,
             },
-            timeout=(5, 40), allow_redirects=False,
+            timeout=timeout, allow_redirects=False,
         ) as response:
             if not 200 <= response.status_code < 300:
                 status = response.status_code

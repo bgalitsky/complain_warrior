@@ -236,3 +236,34 @@ class HostedFieldPlanBridgeTests(unittest.TestCase):
             self.assertFalse(request["store"])
             self.assertEqual(json.loads(request["input"]), fields)
             self.assertNotIn(PORTAL, json.dumps(request))
+
+    def test_automatic_match_respects_current_case_and_saved_portal(self):
+        labels = [{"label": FIELDS[0]["label"], "kind": "textarea"}]
+        request = {"complaint_id": "1", "form_url": PORTAL, "fields": labels}
+        with tempfile.TemporaryDirectory() as temp:
+            db = Path(temp) / "tokens.sqlite"
+            cases = ComplaintStore(str(Path(temp) / "cases.sqlite"))
+            user = "a@example.com"
+            case = {"company_website": "https://example.com", "complaint_raw": "A complaint",
+                    "contact_discovery": {"complaint_portal": {
+                        "company_website": "https://example.com", "url": PORTAL + "?private=1"}}}
+            cases.upsert(user, "1", case)
+            cases.upsert(user, "2", case)
+            with patch.object(bridge, "session_email", return_value=user), \
+                    patch.object(hosted, "match_local_form", return_value=FORM_RESULT) as match:
+                bridge.activate("alice", "1", cases.db_path, db)
+                self.assertEqual(bridge.selected_payload("alice", db, "0.4.6")["portal_url"], PORTAL)
+                self.assertEqual(bridge.match_form_scan("alice", request, db), FORM_RESULT)
+                match.assert_called_once_with(PORTAL, labels, timeout=(4, 24))
+                with self.assertRaises(ValueError):
+                    bridge.match_form_scan("alice", {**request, "form_url": "https://other.example.com/"}, db)
+                with self.assertRaises(LookupError):
+                    bridge.match_form_scan("alice", {**request, "complaint_id": "2"}, db)
+
+                def change_case(*args, **kwargs):
+                    bridge.activate("alice", "2", cases.db_path, db)
+                    return FORM_RESULT
+
+                match.side_effect = change_case
+                with self.assertRaises(LookupError):
+                    bridge.match_form_scan("alice", request, db)
